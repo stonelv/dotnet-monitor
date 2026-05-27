@@ -68,7 +68,29 @@ namespace Microsoft.Diagnostics.Monitoring.WebApi
                 {
                     // Get the process
                     Process process = Process.GetProcessById(endpointInfo.ProcessId);
-                    await Dumper.CollectDumpAsync(process, dumpFilePath, dumpType);
+                    // Dumper.CollectDumpAsync on Windows does not accept a CancellationToken.
+                    // Run it on the thread pool so cancellation can unblock the caller.
+                    // If cancelled, the native dump continues to completion but we clean up
+                    // the temp file in the catch block below.
+                    using CancellationTokenSource linkedCts = CancellationTokenSource.CreateLinkedTokenSource(token);
+                    Task dumpTask = Task.Run(() => Dumper.CollectDumpAsync(process, dumpFilePath, dumpType), linkedCts.Token);
+                    try
+                    {
+                        await dumpTask.WaitAsync(token);
+                    }
+                    catch (OperationCanceledException) when (!dumpTask.IsCompleted)
+                    {
+                        // Dump is still running on the thread pool after cancellation.
+                        // Fire-and-forget cleanup: when the native dump eventually completes,
+                        // delete the temp file since the caller is no longer interested.
+                        _ = dumpTask.ContinueWith(static (_, state) =>
+                        {
+                            string path = (string)state!;
+                            try { if (File.Exists(path)) File.Delete(path); }
+                            catch { }
+                        }, dumpFilePath, CancellationToken.None, TaskContinuationOptions.OnlyOnRanToCompletion, TaskScheduler.Default);
+                        throw;
+                    }
                 }
                 else
                 {

@@ -79,9 +79,11 @@ namespace Microsoft.Diagnostics.Monitoring.WebApi
                 ? new CancellationTokenSource(TimeSpan.FromSeconds(timeoutSeconds))
                 : null;
 
-            CancellationToken effectiveToken = timeoutCts != null
-                ? CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, timeoutCts.Token).Token
-                : context.RequestAborted;
+            using CancellationTokenSource? linkedCts = timeoutCts != null
+                ? CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, timeoutCts.Token)
+                : null;
+
+            CancellationToken effectiveToken = linkedCts?.Token ?? context.RequestAborted;
 
             ExecutionResult<object> result = await ExecutionHelper.InvokeAsync(innerAction, logger, effectiveToken);
             if (result.ProblemDetails != null)

@@ -31,6 +31,18 @@ namespace Microsoft.Diagnostics.Monitoring.WebApi
 
         public Task StartAsync(CancellationToken cancellationToken)
         {
+            CleanupOrphanedFiles();
+            return Task.CompletedTask;
+        }
+
+        public Task StopAsync(CancellationToken cancellationToken)
+        {
+            CleanupOrphanedFiles();
+            return Task.CompletedTask;
+        }
+
+        private void CleanupOrphanedFiles()
+        {
             string? dumpTempFolder = _storageOptions.CurrentValue.DumpTempFolder;
             if (!string.IsNullOrEmpty(dumpTempFolder) && Directory.Exists(dumpTempFolder))
             {
@@ -56,9 +68,6 @@ namespace Microsoft.Diagnostics.Monitoring.WebApi
                     _logger.DeletedOrphanedDumpTempFiles(deletedCount, dumpTempFolder);
                 }
             }
-            return Task.CompletedTask;
         }
-
-        public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
     }
 }
