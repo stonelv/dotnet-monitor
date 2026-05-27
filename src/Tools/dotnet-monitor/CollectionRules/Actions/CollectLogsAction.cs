@@ -48,6 +48,8 @@ namespace Microsoft.Diagnostics.Tools.Monitor.CollectionRules.Actions
             {
             }
 
+            protected override TimeSpan? OperationTimeout => Options.OperationTimeout;
+
             protected override EgressOperation CreateArtifactOperation(CollectionRuleMetadata? collectionRuleMetadata)
             {
                 TimeSpan duration = Options.Duration.GetValueOrDefault(TimeSpan.Parse(CollectLogsOptionsDefaults.Duration));

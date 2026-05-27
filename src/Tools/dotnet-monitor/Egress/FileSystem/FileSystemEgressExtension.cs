@@ -83,25 +83,22 @@ namespace Microsoft.Diagnostics.Tools.Monitor.Egress.FileSystem
                 finally
                 {
                     // Attempt to delete the intermediate file if it exists.
-                    try
-                    {
-                        if (File.Exists(intermediateFilePath))
-                        {
-                            File.Delete(intermediateFilePath);
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        if (intermediateFilePath != null)
-                        {
-                            _logger.IntermediateFileDeletionFailed(intermediateFilePath, ex);
-                        }
-                    }
+                    await TryDeleteFileAsync(intermediateFilePath).ConfigureAwait(false);
                 }
             }
             else
             {
-                await WriteFileAsync(action, targetPath, token);
+                try
+                {
+                    await WriteFileAsync(action, targetPath, token).ConfigureAwait(false);
+                }
+                catch
+                {
+                    // Clean up the target file if the operation fails (e.g., due to cancellation or timeout).
+                    // This ensures no partial artifacts are left behind.
+                    await TryDeleteFileAsync(targetPath).ConfigureAwait(false);
+                    throw;
+                }
             }
 
             _logger?.EgressProviderSavedStream(EgressProviderTypes.FileSystem, targetPath);
@@ -177,6 +174,44 @@ namespace Microsoft.Diagnostics.Tools.Monitor.Egress.FileSystem
             else
             {
                 return Strings.ErrorMessage_EgressFileFailedGeneric;
+            }
+        }
+
+        /// <summary>
+        /// Attempts to delete a file with async retry logic to handle file locking races.
+        /// On Windows, files may remain briefly locked after the stream is disposed.
+        /// </summary>
+        private async Task TryDeleteFileAsync(string? filePath)
+        {
+            if (string.IsNullOrEmpty(filePath) || !File.Exists(filePath))
+            {
+                return;
+            }
+
+            // Retry deletion with exponential backoff to handle file locking races
+            const int maxRetries = 3;
+            int delayMs = 50;
+
+            for (int attempt = 0; attempt < maxRetries; attempt++)
+            {
+                try
+                {
+                    File.Delete(filePath);
+                    return; // Success
+                }
+                catch (Exception ex) when (attempt < maxRetries - 1)
+                {
+                    // Log and retry on transient failures (e.g., file locked)
+                    _logger?.IntermediateFileDeletionFailed(filePath, ex);
+                    await Task.Delay(delayMs).ConfigureAwait(false);
+                    delayMs *= 2; // Exponential backoff: 50ms, 100ms
+                }
+                catch (Exception ex)
+                {
+                    // Final attempt failed - log but don't throw
+                    _logger?.IntermediateFileDeletionFailed(filePath, ex);
+                    return;
+                }
             }
         }
 

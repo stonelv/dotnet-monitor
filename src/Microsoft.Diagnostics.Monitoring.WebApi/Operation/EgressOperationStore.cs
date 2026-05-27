@@ -52,13 +52,49 @@ namespace Microsoft.Diagnostics.Monitoring.WebApi
             _serviceProvider = serviceProvider;
         }
 
-        public async Task<ExecutionResult<EgressResult>> ExecuteOperation(IEgressOperation egressOperation)
+        public async Task<ExecutionResult<EgressResult>> ExecuteOperation(IEgressOperation egressOperation, CancellationToken cancellationToken = default)
         {
             // Collection Rules do not follow request limits.
 
             EgressEntry entry = await AddOperationInternal(egressOperation, RequestLimitTracker.Unlimited);
 
-            await entry.TaskCompletionSource.Task;
+            // Register a callback to cancel the operation when the cancellation token fires.
+            // This ensures that when the caller's token is cancelled (e.g., timeout or disposal),
+            // the underlying operation is also cancelled through the EgressRequest.CancellationTokenSource.
+            CancellationTokenRegistration registration = default;
+            if (cancellationToken.CanBeCanceled)
+            {
+                Guid operationId = entry.OperationId;
+                registration = cancellationToken.Register(state =>
+                {
+                    if (state is EgressOperationStore store)
+                    {
+                        try
+                        {
+                            store.CancelOperation(operationId);
+                        }
+                        catch (InvalidOperationException)
+                        {
+                            // Operation may have already completed or been cancelled
+                        }
+                    }
+                }, this);
+            }
+
+            try
+            {
+                await entry.TaskCompletionSource.Task.ConfigureAwait(false);
+            }
+            catch (TaskCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                // Throw OperationCanceledException directly to avoid double-wrapping.
+                // The caller (CollectionRuleEgressActionBase) will catch this and handle it appropriately.
+                throw new OperationCanceledException(cancellationToken);
+            }
+            finally
+            {
+                registration.Dispose();
+            }
 
             return entry.ExecutionResult;
         }

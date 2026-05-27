@@ -3,13 +3,14 @@
 
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace Microsoft.Diagnostics.Monitoring.WebApi
 {
     internal interface IEgressOperationStore
     {
-        Task<ExecutionResult<EgressResult>> ExecuteOperation(IEgressOperation egressOperation);
+        Task<ExecutionResult<EgressResult>> ExecuteOperation(IEgressOperation egressOperation, CancellationToken cancellationToken = default);
 
         Task<Guid> AddOperation(IEgressOperation egressOperation, string limitKey);
 
