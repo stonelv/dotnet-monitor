@@ -16,6 +16,7 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
 using Xunit.Abstractions;
@@ -23,8 +24,8 @@ using Xunit.Abstractions;
 namespace CollectionRuleActions.UnitTests
 {
     /// <summary>
-    /// Tests for the OperationTimeout functionality on CollectDump, CollectTrace, and CollectLogs actions.
-    /// Verifies that operations are cancelled when the timeout is reached and that temporary files are cleaned up.
+    /// Integration tests for the OperationTimeout functionality on CollectDump, CollectTrace, and CollectLogs actions.
+    /// Verifies that operations are properly cancelled when timeout is reached, and that temporary files are cleaned up.
     /// </summary>
     [TargetFrameworkMonikerTrait(TargetFrameworkMonikerExtensions.CurrentTargetFrameworkMoniker)]
     [Collection(TestCollections.CollectionRuleActions)]
@@ -35,38 +36,44 @@ namespace CollectionRuleActions.UnitTests
         private readonly ITestOutputHelper _outputHelper;
         private readonly EndpointUtilities _endpointUtilities;
 
+        // Generous timeouts to prevent false failures in CI
+        private static readonly TimeSpan TestTimeout = TimeSpan.FromMinutes(3);
+        private static readonly TimeSpan CleanupPollTimeout = TimeSpan.FromSeconds(10);
+        private static readonly TimeSpan CleanupPollInterval = TimeSpan.FromMilliseconds(100);
+
         public CollectActionCancellationTests(ITestOutputHelper outputHelper)
         {
             _outputHelper = outputHelper;
             _endpointUtilities = new(_outputHelper);
         }
 
+        #region Dump Timeout Tests
+
         /// <summary>
         /// Tests that the CollectDump action is cancelled when the OperationTimeout is reached.
         /// Uses a very short timeout (1 second) with a Full dump type which takes longer to complete.
+        /// Verifies that:
+        /// 1. The operation throws CollectionRuleActionException with OperationCanceledException inner
+        /// 2. No partial dump files are left behind
         /// </summary>
         [Theory]
         [MemberData(nameof(ActionTestsHelper.GetTfms), MemberType = typeof(ActionTestsHelper))]
-        public Task CollectDumpAction_OperationTimeout_CancelsOperation(TargetFrameworkMoniker tfm)
+        public Task CollectDumpAction_OperationTimeout_CancelsAndCleansUp(TargetFrameworkMoniker tfm)
         {
             return RetryUtilities.RetryAsync(
-                func: () => CollectDumpAction_OperationTimeout_CancelsOperationCore(tfm),
+                func: () => CollectDumpAction_OperationTimeout_CancelsAndCleansUpCore(tfm),
                 shouldRetry: (Exception ex) => ex is TaskCanceledException,
                 outputHelper: _outputHelper);
         }
 
-        private async Task CollectDumpAction_OperationTimeout_CancelsOperationCore(TargetFrameworkMoniker tfm)
+        private async Task CollectDumpAction_OperationTimeout_CancelsAndCleansUpCore(TargetFrameworkMoniker tfm)
         {
             using TemporaryDirectory tempDirectory = new(_outputHelper);
-
-            // Capture the file count before the test
-            int fileCountBefore = Directory.Exists(tempDirectory.FullName)
-                ? Directory.GetFiles(tempDirectory.FullName).Length
-                : 0;
+            string egressDirectory = tempDirectory.FullName;
 
             await TestHostHelper.CreateCollectionRulesHost(_outputHelper, rootOptions =>
             {
-                rootOptions.AddFileSystemEgress(ActionTestsConstants.ExpectedEgressProvider, tempDirectory.FullName);
+                rootOptions.AddFileSystemEgress(ActionTestsConstants.ExpectedEgressProvider, egressDirectory);
 
                 CollectionRuleOptions options = rootOptions.CreateCollectionRule(DefaultRuleName)
                     .AddCollectDumpAction(ActionTestsConstants.ExpectedEgressProvider, o =>
@@ -96,9 +103,12 @@ namespace CollectionRuleActions.UnitTests
 
                     ICollectionRuleAction action = factory.Create(processInfo, options);
 
+                    // Record file count before operation
+                    int fileCountBefore = Directory.GetFiles(egressDirectory).Length;
+
                     // The operation should fail due to timeout
                     CollectionRuleActionException exception = await Assert.ThrowsAsync<CollectionRuleActionException>(
-                        () => ActionTestsHelper.ExecuteAndDisposeAsync(action, CommonTestTimeouts.DumpTimeout));
+                        () => ActionTestsHelper.ExecuteAndDisposeAsync(action, TestTimeout));
 
                     // Verify the inner exception is OperationCanceledException or TaskCanceledException
                     Assert.True(
@@ -106,45 +116,45 @@ namespace CollectionRuleActions.UnitTests
                         exception.InnerException is TaskCanceledException,
                         $"Expected OperationCanceledException or TaskCanceledException, got {exception.InnerException?.GetType().Name}");
 
-                    // Allow time for file cleanup
-                    await Task.Delay(500);
+                    _outputHelper.WriteLine($"Operation cancelled as expected with inner exception: {exception.InnerException.GetType().Name}");
 
-                    // Verify no partial dump files are left behind
-                    string[] filesAfter = Directory.GetFiles(tempDirectory.FullName);
-                    Assert.True(
-                        filesAfter.Length == fileCountBefore,
-                        $"Expected {fileCountBefore} files after cancellation, found {filesAfter.Length}. Files: {string.Join(", ", filesAfter.Select(Path.GetFileName))}");
+                    // Verify no partial dump files are left behind using polling
+                    await WaitForFileCleanup(egressDirectory, fileCountBefore, "dump files");
 
                     await runner.SendCommandAsync(TestAppScenarios.AsyncWait.Commands.Continue);
                 });
             });
         }
 
+        #endregion
+
+        #region Trace Timeout Tests
+
         /// <summary>
         /// Tests that the CollectTrace action is cancelled when the OperationTimeout is reached.
         /// Uses a long Duration but a short OperationTimeout to trigger the timeout.
+        /// Verifies that:
+        /// 1. The operation throws CollectionRuleActionException with OperationCanceledException inner
+        /// 2. No partial trace files are left behind
         /// </summary>
         [Theory]
         [MemberData(nameof(ActionTestsHelper.GetTfms), MemberType = typeof(ActionTestsHelper))]
-        public Task CollectTraceAction_OperationTimeout_CancelsOperation(TargetFrameworkMoniker tfm)
+        public Task CollectTraceAction_OperationTimeout_CancelsAndCleansUp(TargetFrameworkMoniker tfm)
         {
             return RetryUtilities.RetryAsync(
-                func: () => CollectTraceAction_OperationTimeout_CancelsOperationCore(tfm),
+                func: () => CollectTraceAction_OperationTimeout_CancelsAndCleansUpCore(tfm),
                 shouldRetry: (Exception ex) => ex is TaskCanceledException,
                 outputHelper: _outputHelper);
         }
 
-        private async Task CollectTraceAction_OperationTimeout_CancelsOperationCore(TargetFrameworkMoniker tfm)
+        private async Task CollectTraceAction_OperationTimeout_CancelsAndCleansUpCore(TargetFrameworkMoniker tfm)
         {
             using TemporaryDirectory tempDirectory = new(_outputHelper);
-
-            int fileCountBefore = Directory.Exists(tempDirectory.FullName)
-                ? Directory.GetFiles(tempDirectory.FullName).Length
-                : 0;
+            string egressDirectory = tempDirectory.FullName;
 
             await TestHostHelper.CreateCollectionRulesHost(_outputHelper, rootOptions =>
             {
-                rootOptions.AddFileSystemEgress(ActionTestsConstants.ExpectedEgressProvider, tempDirectory.FullName);
+                rootOptions.AddFileSystemEgress(ActionTestsConstants.ExpectedEgressProvider, egressDirectory);
 
                 rootOptions.CreateCollectionRule(DefaultRuleName)
                     .AddCollectTraceAction(TraceProfile.Cpu, ActionTestsConstants.ExpectedEgressProvider, options =>
@@ -175,99 +185,21 @@ namespace CollectionRuleActions.UnitTests
 
                     ICollectionRuleAction action = factory.Create(processInfo, options);
 
+                    int fileCountBefore = Directory.GetFiles(egressDirectory).Length;
+
                     // The operation should fail due to timeout
                     CollectionRuleActionException exception = await Assert.ThrowsAsync<CollectionRuleActionException>(
-                        () => ActionTestsHelper.ExecuteAndDisposeAsync(action, CommonTestTimeouts.TraceTimeout));
+                        () => ActionTestsHelper.ExecuteAndDisposeAsync(action, TestTimeout));
 
                     Assert.True(
                         exception.InnerException is OperationCanceledException ||
                         exception.InnerException is TaskCanceledException,
                         $"Expected OperationCanceledException or TaskCanceledException, got {exception.InnerException?.GetType().Name}");
 
-                    await Task.Delay(500);
+                    _outputHelper.WriteLine($"Operation cancelled as expected with inner exception: {exception.InnerException.GetType().Name}");
 
-                    // Verify no partial trace files are left behind
-                    string[] filesAfter = Directory.GetFiles(tempDirectory.FullName);
-                    Assert.True(
-                        filesAfter.Length == fileCountBefore,
-                        $"Expected {fileCountBefore} files after cancellation, found {filesAfter.Length}. Files: {string.Join(", ", filesAfter.Select(Path.GetFileName))}");
-
-                    await runner.SendCommandAsync(TestAppScenarios.AsyncWait.Commands.Continue);
-                });
-            });
-        }
-
-        /// <summary>
-        /// Tests that the CollectLogs action is cancelled when the OperationTimeout is reached.
-        /// Uses a long Duration but a short OperationTimeout to trigger the timeout.
-        /// </summary>
-        [Theory]
-        [MemberData(nameof(ActionTestsHelper.GetTfms), MemberType = typeof(ActionTestsHelper))]
-        public Task CollectLogsAction_OperationTimeout_CancelsOperation(TargetFrameworkMoniker tfm)
-        {
-            return RetryUtilities.RetryAsync(
-                func: () => CollectLogsAction_OperationTimeout_CancelsOperationCore(tfm),
-                shouldRetry: (Exception ex) => ex is TaskCanceledException,
-                outputHelper: _outputHelper);
-        }
-
-        private async Task CollectLogsAction_OperationTimeout_CancelsOperationCore(TargetFrameworkMoniker tfm)
-        {
-            using TemporaryDirectory tempDirectory = new(_outputHelper);
-
-            int fileCountBefore = Directory.Exists(tempDirectory.FullName)
-                ? Directory.GetFiles(tempDirectory.FullName).Length
-                : 0;
-
-            await TestHostHelper.CreateCollectionRulesHost(_outputHelper, rootOptions =>
-            {
-                rootOptions.AddFileSystemEgress(ActionTestsConstants.ExpectedEgressProvider, tempDirectory.FullName);
-
-                rootOptions.CreateCollectionRule(DefaultRuleName)
-                    .AddCollectLogsAction(ActionTestsConstants.ExpectedEgressProvider, options =>
-                    {
-                        // Set a long duration (how long to collect logs)
-                        options.Duration = TimeSpan.FromMinutes(5);
-                        // But a very short operation timeout (how long to wait for the entire operation)
-                        options.OperationTimeout = TimeSpan.FromSeconds(1);
-                    })
-                    .SetStartupTrigger();
-            }, async host =>
-            {
-                CollectLogsOptions options = ActionTestsHelper.GetActionOptions<CollectLogsOptions>(host, DefaultRuleName);
-
-                ICollectionRuleActionFactoryProxy factory;
-                Assert.True(host.Services.GetService<ICollectionRuleActionOperations>().TryCreateFactory(KnownCollectionRuleActions.CollectLogs, out factory));
-
-                EndpointInfoSourceCallback callback = new(_outputHelper);
-                await using ServerSourceHolder sourceHolder = await _endpointUtilities.StartServerAsync(callback);
-
-                await using AppRunner runner = _endpointUtilities.CreateAppRunner(Assembly.GetExecutingAssembly(), sourceHolder.TransportName, tfm);
-
-                Task<IProcessInfo> processInfoTask = callback.WaitAddedProcessInfoAsync(runner, CommonTestTimeouts.StartProcess);
-
-                await runner.ExecuteAsync(async () =>
-                {
-                    IProcessInfo processInfo = await processInfoTask;
-
-                    ICollectionRuleAction action = factory.Create(processInfo, options);
-
-                    // The operation should fail due to timeout
-                    CollectionRuleActionException exception = await Assert.ThrowsAsync<CollectionRuleActionException>(
-                        () => ActionTestsHelper.ExecuteAndDisposeAsync(action, CommonTestTimeouts.LogsTimeout));
-
-                    Assert.True(
-                        exception.InnerException is OperationCanceledException ||
-                        exception.InnerException is TaskCanceledException,
-                        $"Expected OperationCanceledException or TaskCanceledException, got {exception.InnerException?.GetType().Name}");
-
-                    await Task.Delay(500);
-
-                    // Verify no partial log files are left behind
-                    string[] filesAfter = Directory.GetFiles(tempDirectory.FullName);
-                    Assert.True(
-                        filesAfter.Length == fileCountBefore,
-                        $"Expected {fileCountBefore} files after cancellation, found {filesAfter.Length}. Files: {string.Join(", ", filesAfter.Select(Path.GetFileName))}");
+                    // Verify no partial trace files are left behind using polling
+                    await WaitForFileCleanup(egressDirectory, fileCountBefore, "trace files");
 
                     await runner.SendCommandAsync(TestAppScenarios.AsyncWait.Commands.Continue);
                 });
@@ -291,10 +223,11 @@ namespace CollectionRuleActions.UnitTests
         private async Task CollectTraceAction_NoOperationTimeout_CompletesSuccessfullyCore(TargetFrameworkMoniker tfm)
         {
             using TemporaryDirectory tempDirectory = new(_outputHelper);
+            string egressDirectory = tempDirectory.FullName;
 
             await TestHostHelper.CreateCollectionRulesHost(_outputHelper, rootOptions =>
             {
-                rootOptions.AddFileSystemEgress(ActionTestsConstants.ExpectedEgressProvider, tempDirectory.FullName);
+                rootOptions.AddFileSystemEgress(ActionTestsConstants.ExpectedEgressProvider, egressDirectory);
 
                 rootOptions.CreateCollectionRule(DefaultRuleName)
                     .AddCollectTraceAction(TraceProfile.Logs, ActionTestsConstants.ExpectedEgressProvider, options =>
@@ -326,15 +259,199 @@ namespace CollectionRuleActions.UnitTests
                     ICollectionRuleAction action = factory.Create(processInfo, options);
 
                     // The operation should complete successfully
-                    CollectionRuleActionResult result = await ActionTestsHelper.ExecuteAndDisposeAsync(action, CommonTestTimeouts.TraceTimeout);
+                    CollectionRuleActionResult result = await ActionTestsHelper.ExecuteAndDisposeAsync(action, TestTimeout);
 
                     // Verify the trace file was created
                     string egressPath = ActionTestsHelper.ValidateEgressPath(result);
                     Assert.NotNull(egressPath);
+                    _outputHelper.WriteLine($"Trace file created successfully: {egressPath}");
 
                     await runner.SendCommandAsync(TestAppScenarios.AsyncWait.Commands.Continue);
                 });
             });
         }
+
+        #endregion
+
+        #region Logs Timeout Tests
+
+        /// <summary>
+        /// Tests that the CollectLogs action is cancelled when the OperationTimeout is reached.
+        /// Uses a long Duration but a short OperationTimeout to trigger the timeout.
+        /// Verifies that:
+        /// 1. The operation throws CollectionRuleActionException with OperationCanceledException inner
+        /// 2. No partial log files are left behind
+        /// </summary>
+        [Theory]
+        [MemberData(nameof(ActionTestsHelper.GetTfms), MemberType = typeof(ActionTestsHelper))]
+        public Task CollectLogsAction_OperationTimeout_CancelsAndCleansUp(TargetFrameworkMoniker tfm)
+        {
+            return RetryUtilities.RetryAsync(
+                func: () => CollectLogsAction_OperationTimeout_CancelsAndCleansUpCore(tfm),
+                shouldRetry: (Exception ex) => ex is TaskCanceledException,
+                outputHelper: _outputHelper);
+        }
+
+        private async Task CollectLogsAction_OperationTimeout_CancelsAndCleansUpCore(TargetFrameworkMoniker tfm)
+        {
+            using TemporaryDirectory tempDirectory = new(_outputHelper);
+            string egressDirectory = tempDirectory.FullName;
+
+            await TestHostHelper.CreateCollectionRulesHost(_outputHelper, rootOptions =>
+            {
+                rootOptions.AddFileSystemEgress(ActionTestsConstants.ExpectedEgressProvider, egressDirectory);
+
+                rootOptions.CreateCollectionRule(DefaultRuleName)
+                    .AddCollectLogsAction(ActionTestsConstants.ExpectedEgressProvider, options =>
+                    {
+                        // Set a long duration (how long to collect logs)
+                        options.Duration = TimeSpan.FromMinutes(5);
+                        // But a very short operation timeout (how long to wait for the entire operation)
+                        options.OperationTimeout = TimeSpan.FromSeconds(1);
+                    })
+                    .SetStartupTrigger();
+            }, async host =>
+            {
+                CollectLogsOptions options = ActionTestsHelper.GetActionOptions<CollectLogsOptions>(host, DefaultRuleName);
+
+                ICollectionRuleActionFactoryProxy factory;
+                Assert.True(host.Services.GetService<ICollectionRuleActionOperations>().TryCreateFactory(KnownCollectionRuleActions.CollectLogs, out factory));
+
+                EndpointInfoSourceCallback callback = new(_outputHelper);
+                await using ServerSourceHolder sourceHolder = await _endpointUtilities.StartServerAsync(callback);
+
+                await using AppRunner runner = _endpointUtilities.CreateAppRunner(Assembly.GetExecutingAssembly(), sourceHolder.TransportName, tfm);
+
+                Task<IProcessInfo> processInfoTask = callback.WaitAddedProcessInfoAsync(runner, CommonTestTimeouts.StartProcess);
+
+                await runner.ExecuteAsync(async () =>
+                {
+                    IProcessInfo processInfo = await processInfoTask;
+
+                    ICollectionRuleAction action = factory.Create(processInfo, options);
+
+                    int fileCountBefore = Directory.GetFiles(egressDirectory).Length;
+
+                    // The operation should fail due to timeout
+                    CollectionRuleActionException exception = await Assert.ThrowsAsync<CollectionRuleActionException>(
+                        () => ActionTestsHelper.ExecuteAndDisposeAsync(action, TestTimeout));
+
+                    Assert.True(
+                        exception.InnerException is OperationCanceledException ||
+                        exception.InnerException is TaskCanceledException,
+                        $"Expected OperationCanceledException or TaskCanceledException, got {exception.InnerException?.GetType().Name}");
+
+                    _outputHelper.WriteLine($"Operation cancelled as expected with inner exception: {exception.InnerException.GetType().Name}");
+
+                    // Verify no partial log files are left behind using polling
+                    await WaitForFileCleanup(egressDirectory, fileCountBefore, "log files");
+
+                    await runner.SendCommandAsync(TestAppScenarios.AsyncWait.Commands.Continue);
+                });
+            });
+        }
+
+        #endregion
+
+        #region Success with Timeout Tests
+
+        /// <summary>
+        /// Tests that operations complete successfully when OperationTimeout is set to a generous value.
+        /// Verifies that the timeout mechanism doesn't interfere with normal operation completion.
+        /// </summary>
+        [Theory]
+        [MemberData(nameof(ActionTestsHelper.GetTfms), MemberType = typeof(ActionTestsHelper))]
+        public Task CollectDumpAction_GenerousOperationTimeout_CompletesSuccessfully(TargetFrameworkMoniker tfm)
+        {
+            return RetryUtilities.RetryAsync(
+                func: () => CollectDumpAction_GenerousOperationTimeout_CompletesSuccessfullyCore(tfm),
+                shouldRetry: (Exception ex) => ex is TaskCanceledException,
+                outputHelper: _outputHelper);
+        }
+
+        private async Task CollectDumpAction_GenerousOperationTimeout_CompletesSuccessfullyCore(TargetFrameworkMoniker tfm)
+        {
+            using TemporaryDirectory tempDirectory = new(_outputHelper);
+            string egressDirectory = tempDirectory.FullName;
+
+            await TestHostHelper.CreateCollectionRulesHost(_outputHelper, rootOptions =>
+            {
+                rootOptions.AddFileSystemEgress(ActionTestsConstants.ExpectedEgressProvider, egressDirectory);
+
+                CollectionRuleOptions options = rootOptions.CreateCollectionRule(DefaultRuleName)
+                    .AddCollectDumpAction(ActionTestsConstants.ExpectedEgressProvider, o =>
+                    {
+                        o.Type = DumpType.Mini;
+                        // Set a generous timeout - the dump should complete well before this
+                        o.OperationTimeout = TimeSpan.FromMinutes(2);
+                    })
+                    .SetStartupTrigger();
+            }, async host =>
+            {
+                CollectDumpOptions options = ActionTestsHelper.GetActionOptions<CollectDumpOptions>(host, DefaultRuleName);
+
+                ICollectionRuleActionFactoryProxy factory;
+                Assert.True(host.Services.GetService<ICollectionRuleActionOperations>().TryCreateFactory(KnownCollectionRuleActions.CollectDump, out factory));
+
+                EndpointInfoSourceCallback callback = new(_outputHelper);
+                await using ServerSourceHolder sourceHolder = await _endpointUtilities.StartServerAsync(callback);
+
+                await using AppRunner runner = _endpointUtilities.CreateAppRunner(Assembly.GetExecutingAssembly(), sourceHolder.TransportName, tfm);
+
+                Task<IProcessInfo> newProcessInfoTask = callback.WaitAddedProcessInfoAsync(runner, CommonTestTimeouts.StartProcess);
+
+                await runner.ExecuteAsync(async () =>
+                {
+                    IProcessInfo processInfo = await newProcessInfoTask;
+
+                    ICollectionRuleAction action = factory.Create(processInfo, options);
+
+                    // The operation should complete successfully
+                    CollectionRuleActionResult result = await ActionTestsHelper.ExecuteAndDisposeAsync(action, TestTimeout);
+
+                    // Verify the dump file was created
+                    string egressPath = ActionTestsHelper.ValidateEgressPath(result);
+                    Assert.NotNull(egressPath);
+                    _outputHelper.WriteLine($"Dump file created successfully: {egressPath}");
+
+                    await runner.SendCommandAsync(TestAppScenarios.AsyncWait.Commands.Continue);
+                });
+            });
+        }
+
+        #endregion
+
+        #region Helper Methods
+
+        /// <summary>
+        /// Polls the directory until the file count returns to the expected value, or timeout is reached.
+        /// This is more reliable than fixed delays for handling async file cleanup.
+        /// </summary>
+        private async Task WaitForFileCleanup(string directory, int expectedFileCount, string fileType)
+        {
+            using CancellationTokenSource cts = new(CleanupPollTimeout);
+            CancellationToken token = cts.Token;
+
+            while (!token.IsCancellationRequested)
+            {
+                string[] files = Directory.GetFiles(directory);
+                if (files.Length == expectedFileCount)
+                {
+                    _outputHelper.WriteLine($"File cleanup verified: {expectedFileCount} files in {directory}");
+                    return;
+                }
+
+                _outputHelper.WriteLine($"Waiting for {fileType} cleanup: expected {expectedFileCount} files, found {files.Length}. Files: {string.Join(", ", files.Select(Path.GetFileName))}");
+                await Task.Delay(CleanupPollInterval, token);
+            }
+
+            // Final check after timeout
+            string[] finalFiles = Directory.GetFiles(directory);
+            Assert.True(
+                finalFiles.Length == expectedFileCount,
+                $"File cleanup timeout: expected {expectedFileCount} {fileType}, found {finalFiles.Length}. Files: {string.Join(", ", finalFiles.Select(Path.GetFileName))}");
+        }
+
+        #endregion
     }
 }

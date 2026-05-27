@@ -41,7 +41,7 @@ namespace Microsoft.Diagnostics.Tools.Monitor.CollectionRules.Actions
             CancellationToken effectiveToken = token;
             using CancellationTokenSource? timeoutCts = CreateTimeoutCts(token, ref effectiveToken);
 
-            Task<ExecutionResult<EgressResult>> executeTask = EgressOperationStore.ExecuteOperation(egressOperation);
+            Task<ExecutionResult<EgressResult>> executeTask = EgressOperationStore.ExecuteOperation(egressOperation, effectiveToken);
 
             await egressOperation.Started.WaitAsync(effectiveToken).ConfigureAwait(false);
             TrySetStarted();
