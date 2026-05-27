@@ -10,6 +10,7 @@ using Microsoft.Extensions.Logging;
 using System;
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace Microsoft.Diagnostics.Monitoring.WebApi.Controllers
@@ -97,7 +98,8 @@ namespace Microsoft.Diagnostics.Monitoring.WebApi.Controllers
                     egressProvider,
                     _metricsOperationFactory.Create(processInfo.EndpointInfo, settings),
                     processInfo,
-                    tags),
+                    tags,
+                    Timeout.InfiniteTimeSpan),
                 processKey,
                 Utilities.ArtifactType_Metrics);
         }
@@ -124,7 +126,8 @@ namespace Microsoft.Diagnostics.Monitoring.WebApi.Controllers
                     egressProvider,
                     _metricsOperationFactory.Create(processInfo.EndpointInfo, settings),
                     processInfo,
-                    tags),
+                    tags,
+                    Timeout.InfiniteTimeSpan),
                 processKey,
                 Utilities.ArtifactType_Metrics);
         }

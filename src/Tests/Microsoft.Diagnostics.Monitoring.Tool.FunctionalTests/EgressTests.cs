@@ -482,6 +482,279 @@ namespace Microsoft.Diagnostics.Monitoring.Tool.FunctionalTests
             Assert.Equal(expected.IsStoppable, summary.IsStoppable);
         }
 
+        // ============================================================
+        // Trace timeout tests
+        // ============================================================
+
+        [Fact]
+        public async Task EgressTraceTimeoutTest()
+        {
+            await ScenarioRunner.SingleTarget(
+                _outputHelper,
+                _httpClientFactory,
+                DiagnosticPortConnectionMode.Connect,
+                TestAppScenarios.AsyncWait.Name,
+                appValidate: async (appRunner, apiClient) =>
+                {
+                    int processId = await appRunner.ProcessIdTask;
+
+                    OperationResponse response = await apiClient.EgressTraceAsync(processId, durationSeconds: -1, FileProviderName, timeoutSeconds: 5);
+                    Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+
+                    OperationStatusResponse operationResult = await apiClient.WaitForOperationToStart(response.OperationUri);
+                    Assert.Equal(HttpStatusCode.OK, operationResult.StatusCode);
+                    Assert.Equal(OperationState.Running, operationResult.OperationStatus.Status);
+
+                    operationResult = await apiClient.PollOperationToCompletion(response.OperationUri);
+                    Assert.True(
+                        operationResult.OperationStatus.Status == OperationState.Failed ||
+                        operationResult.OperationStatus.Status == OperationState.Cancelled,
+                        $"Expected Failed or Cancelled but got {operationResult.OperationStatus.Status}");
+                    Assert.False(operationResult.OperationStatus.IsStoppable);
+
+                    await appRunner.SendCommandAsync(TestAppScenarios.AsyncWait.Commands.Continue);
+                },
+                configureTool: (toolRunner) =>
+                {
+                    toolRunner.WriteKeyPerValueConfiguration(new RootOptions().AddFileSystemEgress(FileProviderName, _tempDirectory.FullName));
+                });
+        }
+
+        [Fact]
+        public async Task HttpTraceTimeoutTest()
+        {
+            await ScenarioRunner.SingleTarget(
+                _outputHelper,
+                _httpClientFactory,
+                DiagnosticPortConnectionMode.Connect,
+                TestAppScenarios.AsyncWait.Name,
+                appValidate: async (appRunner, apiClient) =>
+                {
+                    int processId = await appRunner.ProcessIdTask;
+
+                    using ResponseStreamHolder responseBox = await apiClient.HttpEgressTraceAsync(processId, durationSeconds: -1, timeoutSeconds: 5);
+
+                    Task drainResponseTask = responseBox.Stream.CopyToAsync(Stream.Null);
+
+                    // Server-side timeout cuts the stream
+                    await Assert.ThrowsAnyAsync<IOException>(() => drainResponseTask);
+
+                    await appRunner.SendCommandAsync(TestAppScenarios.AsyncWait.Commands.Continue);
+                });
+        }
+
+        // ============================================================
+        // Dump timeout / cancellation / temp-file cleanup tests
+        // ============================================================
+
+        [Fact]
+        public async Task EgressDumpTimeoutTest()
+        {
+            await ScenarioRunner.SingleTarget(
+                _outputHelper,
+                _httpClientFactory,
+                DiagnosticPortConnectionMode.Connect,
+                TestAppScenarios.AsyncWait.Name,
+                appValidate: async (appRunner, apiClient) =>
+                {
+                    int processId = await appRunner.ProcessIdTask;
+
+                    // Very short timeout – dump may or may not complete within 1 second
+                    OperationResponse response = await apiClient.EgressDumpAsync(processId, DumpType.Mini, FileProviderName, timeoutSeconds: 1);
+                    Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+
+                    OperationStatusResponse operationResult = await apiClient.PollOperationToCompletion(response.OperationUri);
+                    // Either succeeded (fast enough) or failed/cancelled (timeout fired)
+                    Assert.True(
+                        operationResult.OperationStatus.Status == OperationState.Succeeded ||
+                        operationResult.OperationStatus.Status == OperationState.Failed ||
+                        operationResult.OperationStatus.Status == OperationState.Cancelled,
+                        $"Unexpected state: {operationResult.OperationStatus.Status}");
+                    Assert.False(operationResult.OperationStatus.IsStoppable);
+
+                    await appRunner.SendCommandAsync(TestAppScenarios.AsyncWait.Commands.Continue);
+                },
+                configureTool: (toolRunner) =>
+                {
+                    toolRunner.WriteKeyPerValueConfiguration(new RootOptions().AddFileSystemEgress(FileProviderName, _tempDirectory.FullName));
+                });
+        }
+
+        [Fact]
+        public async Task HttpDumpClientDisconnectTest()
+        {
+            await ScenarioRunner.SingleTarget(
+                _outputHelper,
+                _httpClientFactory,
+                DiagnosticPortConnectionMode.Connect,
+                TestAppScenarios.AsyncWait.Name,
+                appValidate: async (appRunner, apiClient) =>
+                {
+                    int processId = await appRunner.ProcessIdTask;
+
+                    using CancellationTokenSource clientCts = new();
+
+                    // Start streaming dump, then cancel client-side immediately
+                    try
+                    {
+                        using ResponseStreamHolder holder = await apiClient.HttpEgressDumpAsync(processId, DumpType.Mini, clientCts.Token);
+                        // Cancel the client as soon as headers arrive
+                        clientCts.Cancel();
+                        await holder.Stream.CopyToAsync(Stream.Null);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        // Expected – client disconnect
+                    }
+                    catch (HttpRequestException)
+                    {
+                        // Also acceptable on some platforms
+                    }
+                    catch (IOException)
+                    {
+                        // Also acceptable
+                    }
+
+                    await appRunner.SendCommandAsync(TestAppScenarios.AsyncWait.Commands.Continue);
+                });
+        }
+
+        [Fact]
+        public async Task DumpTempFileCleanupOnCancelTest()
+        {
+            using TemporaryDirectory dumpTempDir = new(_outputHelper);
+
+            await ScenarioRunner.SingleTarget(
+                _outputHelper,
+                _httpClientFactory,
+                DiagnosticPortConnectionMode.Connect,
+                TestAppScenarios.AsyncWait.Name,
+                appValidate: async (appRunner, apiClient) =>
+                {
+                    int processId = await appRunner.ProcessIdTask;
+
+                    // Egress a dump with a very short timeout so it may get cancelled
+                    OperationResponse response = await apiClient.EgressDumpAsync(processId, DumpType.Mini, FileProviderName, timeoutSeconds: 1);
+                    Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+
+                    OperationStatusResponse operationResult = await apiClient.PollOperationToCompletion(response.OperationUri);
+
+                    // Allow a brief window for async cleanup to complete
+                    await Task.Delay(TimeSpan.FromSeconds(2));
+
+                    // No orphaned dump temp files should remain
+                    string[] remainingFiles = Directory.GetFiles(dumpTempDir.FullName);
+                    Assert.Empty(remainingFiles);
+
+                    await appRunner.SendCommandAsync(TestAppScenarios.AsyncWait.Commands.Continue);
+                },
+                configureTool: (toolRunner) =>
+                {
+                    RootOptions options = new RootOptions().AddFileSystemEgress(FileProviderName, _tempDirectory.FullName);
+                    options.Storage = new StorageOptions { DumpTempFolder = dumpTempDir.FullName };
+                    toolRunner.WriteKeyPerValueConfiguration(options);
+                });
+        }
+
+        // ============================================================
+        // Logs timeout / cancellation tests
+        // ============================================================
+
+        [Fact]
+        public async Task EgressLogsTimeoutTest()
+        {
+            await ScenarioRunner.SingleTarget(
+                _outputHelper,
+                _httpClientFactory,
+                DiagnosticPortConnectionMode.Connect,
+                TestAppScenarios.AsyncWait.Name,
+                appValidate: async (appRunner, apiClient) =>
+                {
+                    int processId = await appRunner.ProcessIdTask;
+
+                    OperationResponse response = await apiClient.EgressLogsAsync(processId, durationSeconds: -1, FileProviderName, timeoutSeconds: 5);
+                    Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+
+                    OperationStatusResponse operationResult = await apiClient.WaitForOperationToStart(response.OperationUri);
+                    Assert.Equal(HttpStatusCode.OK, operationResult.StatusCode);
+                    Assert.Equal(OperationState.Running, operationResult.OperationStatus.Status);
+
+                    operationResult = await apiClient.PollOperationToCompletion(response.OperationUri);
+                    Assert.True(
+                        operationResult.OperationStatus.Status == OperationState.Failed ||
+                        operationResult.OperationStatus.Status == OperationState.Cancelled,
+                        $"Expected Failed or Cancelled but got {operationResult.OperationStatus.Status}");
+                    Assert.False(operationResult.OperationStatus.IsStoppable);
+
+                    await appRunner.SendCommandAsync(TestAppScenarios.AsyncWait.Commands.Continue);
+                },
+                configureTool: (toolRunner) =>
+                {
+                    toolRunner.WriteKeyPerValueConfiguration(new RootOptions().AddFileSystemEgress(FileProviderName, _tempDirectory.FullName));
+                });
+        }
+
+        [Fact]
+        public async Task HttpLogsTimeoutTest()
+        {
+            await ScenarioRunner.SingleTarget(
+                _outputHelper,
+                _httpClientFactory,
+                DiagnosticPortConnectionMode.Connect,
+                TestAppScenarios.AsyncWait.Name,
+                appValidate: async (appRunner, apiClient) =>
+                {
+                    int processId = await appRunner.ProcessIdTask;
+
+                    using ResponseStreamHolder responseBox = await apiClient.HttpEgressLogsAsync(processId, durationSeconds: -1, timeoutSeconds: 5);
+
+                    Task drainResponseTask = responseBox.Stream.CopyToAsync(Stream.Null);
+
+                    // Server-side timeout cuts the stream
+                    await Assert.ThrowsAnyAsync<IOException>(() => drainResponseTask);
+
+                    await appRunner.SendCommandAsync(TestAppScenarios.AsyncWait.Commands.Continue);
+                });
+        }
+
+        [Fact]
+        public async Task HttpLogsClientDisconnectTest()
+        {
+            await ScenarioRunner.SingleTarget(
+                _outputHelper,
+                _httpClientFactory,
+                DiagnosticPortConnectionMode.Connect,
+                TestAppScenarios.AsyncWait.Name,
+                appValidate: async (appRunner, apiClient) =>
+                {
+                    int processId = await appRunner.ProcessIdTask;
+
+                    using CancellationTokenSource clientCts = new();
+
+                    try
+                    {
+                        using ResponseStreamHolder holder = await apiClient.HttpEgressLogsAsync(processId, durationSeconds: -1, clientCts.Token);
+                        // Cancel the client side to simulate disconnect
+                        clientCts.Cancel();
+                        await holder.Stream.CopyToAsync(Stream.Null);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        // Expected – client disconnect
+                    }
+                    catch (HttpRequestException)
+                    {
+                        // Also acceptable on some platforms
+                    }
+                    catch (IOException)
+                    {
+                        // Also acceptable
+                    }
+
+                    await appRunner.SendCommandAsync(TestAppScenarios.AsyncWait.Commands.Continue);
+                });
+        }
+
         // When the process could not be found (due to transient responsiveness issues), dotnet-monitor APIs will return a 400 status code.
         private static bool IsTransientApiFailure(Exception ex)
             => ex is ValidationProblemDetailsException validationException

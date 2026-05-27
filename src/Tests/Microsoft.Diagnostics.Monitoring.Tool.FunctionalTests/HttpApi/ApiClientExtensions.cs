@@ -447,10 +447,52 @@ namespace Microsoft.Diagnostics.Monitoring.Tool.FunctionalTests.HttpApi
             return await client.EgressTraceAsync(processId, durationSeconds, egressProvider, tags, timeoutSource.Token).ConfigureAwait(false);
         }
 
+        public static async Task<OperationResponse> EgressTraceAsync(this ApiClient client, int processId, int durationSeconds, string egressProvider, int timeoutSeconds, string tags = null)
+        {
+            using CancellationTokenSource timeoutSource = new(TestTimeouts.HttpApi);
+            return await client.EgressTraceAsync(processId, durationSeconds, egressProvider, tags, timeoutSource.Token, timeoutSeconds).ConfigureAwait(false);
+        }
+
         public static async Task<ResponseStreamHolder> HttpEgressTraceAsync(this ApiClient client, int processId, int durationSeconds)
         {
             using CancellationTokenSource timeoutSource = new(TestTimeouts.HttpApi);
             return await client.HttpEgressTraceAsync(processId, durationSeconds, timeoutSource.Token).ConfigureAwait(false);
+        }
+
+        public static async Task<ResponseStreamHolder> HttpEgressTraceAsync(this ApiClient client, int processId, int durationSeconds, int timeoutSeconds)
+        {
+            using CancellationTokenSource timeoutSource = new(TestTimeouts.HttpApi);
+            return await client.HttpEgressTraceAsync(processId, durationSeconds, timeoutSource.Token, timeoutSeconds).ConfigureAwait(false);
+        }
+
+        public static async Task<OperationResponse> EgressDumpAsync(this ApiClient client, int processId, DumpType dumpType, string egressProvider, int timeoutSeconds)
+        {
+            using CancellationTokenSource timeoutSource = new(TestTimeouts.HttpApi);
+            return await client.EgressDumpAsync(processId, dumpType, egressProvider, timeoutSource.Token, timeoutSeconds).ConfigureAwait(false);
+        }
+
+        public static async Task<ResponseStreamHolder> HttpEgressDumpAsync(this ApiClient client, int processId, DumpType dumpType, int timeoutSeconds)
+        {
+            using CancellationTokenSource timeoutSource = new(TestTimeouts.HttpApi);
+            return await client.HttpEgressDumpAsync(processId, dumpType, timeoutSource.Token, timeoutSeconds).ConfigureAwait(false);
+        }
+
+        public static async Task<OperationResponse> EgressLogsAsync(this ApiClient client, int processId, int durationSeconds, string egressProvider, int timeoutSeconds)
+        {
+            using CancellationTokenSource timeoutSource = new(TestTimeouts.HttpApi);
+            return await client.EgressLogsAsync(processId, durationSeconds, egressProvider, timeoutSource.Token, timeoutSeconds).ConfigureAwait(false);
+        }
+
+        public static async Task<ResponseStreamHolder> HttpEgressLogsAsync(this ApiClient client, int processId, int durationSeconds, int timeoutSeconds)
+        {
+            using CancellationTokenSource timeoutSource = new(TestTimeouts.HttpApi);
+            return await client.HttpEgressLogsAsync(processId, durationSeconds, timeoutSource.Token, timeoutSeconds).ConfigureAwait(false);
+        }
+
+        public static async Task<ResponseStreamHolder> HttpEgressLogsAsync(this ApiClient client, int processId, int durationSeconds)
+        {
+            using CancellationTokenSource timeoutSource = new(TestTimeouts.HttpApi);
+            return await client.HttpEgressLogsAsync(processId, durationSeconds, timeoutSource.Token).ConfigureAwait(false);
         }
 
         public static async Task<OperationStatusResponse> GetOperationStatus(this ApiClient client, Uri operation)

@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using System;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace Microsoft.Diagnostics.Monitoring.WebApi.Controllers
@@ -83,22 +84,27 @@ namespace Microsoft.Diagnostics.Monitoring.WebApi.Controllers
             IArtifactOperation operation,
             IProcessInfo processInfo,
             string? tags,
+            TimeSpan timeout,
             bool asAttachment = true)
         {
+            IArtifactOperation effectiveOperation = timeout == Timeout.InfiniteTimeSpan
+                ? operation
+                : new TimeoutArtifactOperationWrapper(operation, timeout);
+
             KeyValueLogScope scope = Utilities.CreateArtifactScope(artifactType, processInfo.EndpointInfo);
 
             if (string.IsNullOrEmpty(providerName))
             {
-                await RegisterCurrentHttpResponseAsOperation(processInfo, artifactType, tags, operation);
+                await RegisterCurrentHttpResponseAsOperation(processInfo, artifactType, tags, effectiveOperation);
                 return new OutputStreamResult(
-                    operation,
-                    asAttachment ? operation.GenerateFileName() : null,
+                    effectiveOperation,
+                    asAttachment ? effectiveOperation.GenerateFileName() : null,
                     scope);
             }
             else
             {
                 return await SendToEgress(new EgressOperation(
-                    operation,
+                    effectiveOperation,
                     providerName,
                     default, // Use default artifact name
                     processInfo,
