@@ -15,6 +15,7 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace Microsoft.Diagnostics.Monitoring.WebApi.Controllers
@@ -120,6 +121,7 @@ namespace Microsoft.Diagnostics.Monitoring.WebApi.Controllers
                     operation,
                     processInfo,
                     tags,
+                    Timeout.InfiniteTimeSpan,
                     format != ExceptionFormat.PlainText);
             }, processKey, Utilities.ArtifactType_Exceptions);
         }
@@ -152,6 +154,7 @@ namespace Microsoft.Diagnostics.Monitoring.WebApi.Controllers
                     operation,
                     processInfo,
                     tags,
+                    Timeout.InfiniteTimeSpan,
                     format != ExceptionFormat.PlainText);
             }, processKey, Utilities.ArtifactType_Exceptions);
         }

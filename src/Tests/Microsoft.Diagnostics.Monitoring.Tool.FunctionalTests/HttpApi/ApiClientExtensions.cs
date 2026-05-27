@@ -447,10 +447,22 @@ namespace Microsoft.Diagnostics.Monitoring.Tool.FunctionalTests.HttpApi
             return await client.EgressTraceAsync(processId, durationSeconds, egressProvider, tags, timeoutSource.Token).ConfigureAwait(false);
         }
 
+        public static async Task<OperationResponse> EgressTraceAsync(this ApiClient client, int processId, int durationSeconds, string egressProvider, int timeoutSeconds, string tags = null)
+        {
+            using CancellationTokenSource timeoutSource = new(TestTimeouts.HttpApi);
+            return await client.EgressTraceAsync(processId, durationSeconds, egressProvider, tags, timeoutSource.Token, timeoutSeconds).ConfigureAwait(false);
+        }
+
         public static async Task<ResponseStreamHolder> HttpEgressTraceAsync(this ApiClient client, int processId, int durationSeconds)
         {
             using CancellationTokenSource timeoutSource = new(TestTimeouts.HttpApi);
             return await client.HttpEgressTraceAsync(processId, durationSeconds, timeoutSource.Token).ConfigureAwait(false);
+        }
+
+        public static async Task<ResponseStreamHolder> HttpEgressTraceAsync(this ApiClient client, int processId, int durationSeconds, int timeoutSeconds)
+        {
+            using CancellationTokenSource timeoutSource = new(TestTimeouts.HttpApi);
+            return await client.HttpEgressTraceAsync(processId, durationSeconds, timeoutSource.Token, timeoutSeconds).ConfigureAwait(false);
         }
 
         public static async Task<OperationStatusResponse> GetOperationStatus(this ApiClient client, Uri operation)

@@ -21,6 +21,7 @@ using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Linq;
 using System.Reflection;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace Microsoft.Diagnostics.Monitoring.WebApi.Controllers
@@ -138,8 +139,11 @@ namespace Microsoft.Diagnostics.Monitoring.WebApi.Controllers
                 [Description("The egress provider to which the dump is saved.")]
                 string? egressProvider = null,
                 [Description("An optional set of comma-separated identifiers users can include to make an operation easier to identify.")]
-                string? tags = null) =>
-                    new DiagController(context, logger).CaptureDump(pid, uid, name, type?.Value ?? Models.DumpType.WithHeap, egressProvider, tags))
+                string? tags = null,
+                [Description("The timeout for the operation (in seconds). Use -1 for no timeout.")]
+                [Range(-1, int.MaxValue)]
+                int timeoutSeconds = -1) =>
+                    new DiagController(context, logger).CaptureDump(pid, uid, name, type?.Value ?? Models.DumpType.WithHeap, egressProvider, tags, timeoutSeconds))
                 .WithName(nameof(CaptureDump))
                 .RequireDiagControllerCommon()
                 .Produces<ProblemDetails>(StatusCodes.Status429TooManyRequests)
@@ -161,10 +165,13 @@ namespace Microsoft.Diagnostics.Monitoring.WebApi.Controllers
                 [Description("Process name used to identify the target process.")]
                 string? name,
                 [Description("The egress provider to which the GC dump is saved.")]
-                string? egressProvider,
+                string? egressProvider = null,
                 [Description("An optional set of comma-separated identifiers users can include to make an operation easier to identify.")]
-                string? tags) =>
-                    new DiagController(context, logger).CaptureGcDump(pid, uid, name, egressProvider, tags))
+                string? tags = null,
+                [Description("The timeout for the operation (in seconds). Use -1 for no timeout.")]
+                [Range(-1, int.MaxValue)]
+                int timeoutSeconds = -1) =>
+                    new DiagController(context, logger).CaptureGcDump(pid, uid, name, egressProvider, tags, timeoutSeconds))
                 .WithName(nameof(CaptureGcDump))
                 .RequireDiagControllerCommon()
                 .Produces<ProblemDetails>(StatusCodes.Status429TooManyRequests)
@@ -193,8 +200,11 @@ namespace Microsoft.Diagnostics.Monitoring.WebApi.Controllers
                 [Description("The egress provider to which the trace is saved.")]
                 string? egressProvider = null,
                 [Description("An optional set of comma-separated identifiers users can include to make an operation easier to identify.")]
-                string? tags = null) =>
-                    new DiagController(context, logger).CaptureTrace(pid, uid, name, profile?.Value ?? DefaultTraceProfiles, durationSeconds, egressProvider, tags))
+                string? tags = null,
+                [Description("The timeout for the operation (in seconds). Use -1 for no timeout.")]
+                [Range(-1, int.MaxValue)]
+                int timeoutSeconds = -1) =>
+                    new DiagController(context, logger).CaptureTrace(pid, uid, name, profile?.Value ?? DefaultTraceProfiles, durationSeconds, egressProvider, tags, timeoutSeconds))
                 .WithName(nameof(CaptureTrace))
                 .RequireDiagControllerCommon()
                 .Produces<ProblemDetails>(StatusCodes.Status429TooManyRequests)
@@ -225,8 +235,11 @@ namespace Microsoft.Diagnostics.Monitoring.WebApi.Controllers
                 [Description("The egress provider to which the trace is saved.")]
                 string? egressProvider = null,
                 [Description("An optional set of comma-separated identifiers users can include to make an operation easier to identify.")]
-                string? tags = null) =>
-                    new DiagController(context, logger).CaptureTraceCustom(configuration, pid, uid, name, durationSeconds, egressProvider, tags))
+                string? tags = null,
+                [Description("The timeout for the operation (in seconds). Use -1 for no timeout.")]
+                [Range(-1, int.MaxValue)]
+                int timeoutSeconds = -1) =>
+                    new DiagController(context, logger).CaptureTraceCustom(configuration, pid, uid, name, durationSeconds, egressProvider, tags, timeoutSeconds))
                 .WithName(nameof(CaptureTraceCustom))
                 .RequireDiagControllerCommon()
                 .Produces<ProblemDetails>(StatusCodes.Status429TooManyRequests)
@@ -256,8 +269,11 @@ namespace Microsoft.Diagnostics.Monitoring.WebApi.Controllers
                 [Description("The egress provider to which the logs are saved.")]
                 string? egressProvider = null,
                 [Description("An optional set of comma-separated identifiers users can include to make an operation easier to identify.")]
-                string? tags = null) =>
-                    new DiagController(context, logger).CaptureLogs(pid, uid, name, durationSeconds, level?.Value, egressProvider, tags))
+                string? tags = null,
+                [Description("The timeout for the operation (in seconds). Use -1 for no timeout.")]
+                [Range(-1, int.MaxValue)]
+                int timeoutSeconds = -1) =>
+                    new DiagController(context, logger).CaptureLogs(pid, uid, name, durationSeconds, level?.Value, egressProvider, tags, timeoutSeconds))
                 .WithName(nameof(CaptureLogs))
                 .RequireDiagControllerCommon()
                 .Produces<ProblemDetails>(StatusCodes.Status429TooManyRequests)
@@ -285,8 +301,11 @@ namespace Microsoft.Diagnostics.Monitoring.WebApi.Controllers
                 [Description("The egress provider to which the logs are saved.")]
                 string? egressProvider = null,
                 [Description("An optional set of comma-separated identifiers users can include to make an operation easier to identify.")]
-                string? tags = null) =>
-                    new DiagController(context, logger).CaptureLogsCustom(configuration, pid, uid, name, durationSeconds, egressProvider, tags))
+                string? tags = null,
+                [Description("The timeout for the operation (in seconds). Use -1 for no timeout.")]
+                [Range(-1, int.MaxValue)]
+                int timeoutSeconds = -1) =>
+                    new DiagController(context, logger).CaptureLogsCustom(configuration, pid, uid, name, durationSeconds, egressProvider, tags, timeoutSeconds))
                 .WithName(nameof(CaptureLogsCustom))
                 .RequireDiagControllerCommon()
                 .Produces<ProblemDetails>(StatusCodes.Status429TooManyRequests)
@@ -483,9 +502,11 @@ namespace Microsoft.Diagnostics.Monitoring.WebApi.Controllers
             string? name,
             Models.DumpType type,
             string? egressProvider,
-            string? tags)
+            string? tags,
+            int timeoutSeconds)
         {
             ProcessKey? processKey = Utilities.GetProcessKey(pid, uid, name);
+            TimeSpan timeout = Utilities.ConvertSecondsToTimeSpan(timeoutSeconds);
 
             return InvokeForProcess(
                 processInfo => Result(
@@ -493,7 +514,8 @@ namespace Microsoft.Diagnostics.Monitoring.WebApi.Controllers
                     egressProvider,
                     _dumpOperationFactory.Create(processInfo.EndpointInfo, type),
                     processInfo,
-                    tags),
+                    tags,
+                    timeout),
                 processKey,
                 Utilities.ArtifactType_Dump);
         }
@@ -503,9 +525,11 @@ namespace Microsoft.Diagnostics.Monitoring.WebApi.Controllers
             Guid? uid,
             string? name,
             string? egressProvider,
-            string? tags)
+            string? tags,
+            int timeoutSeconds)
         {
             ProcessKey? processKey = Utilities.GetProcessKey(pid, uid, name);
+            TimeSpan timeout = Utilities.ConvertSecondsToTimeSpan(timeoutSeconds);
 
             return InvokeForProcess(
                 processInfo => Result(
@@ -513,7 +537,8 @@ namespace Microsoft.Diagnostics.Monitoring.WebApi.Controllers
                     egressProvider,
                     _gcdumpOperationFactory.Create(processInfo.EndpointInfo),
                     processInfo,
-                    tags),
+                    tags,
+                    timeout),
                 processKey,
                 Utilities.ArtifactType_GCDump);
         }
@@ -525,17 +550,19 @@ namespace Microsoft.Diagnostics.Monitoring.WebApi.Controllers
             TraceProfile profile,
             int durationSeconds,
             string? egressProvider,
-            string? tags)
+            string? tags,
+            int timeoutSeconds)
         {
             ProcessKey? processKey = Utilities.GetProcessKey(pid, uid, name);
 
             return InvokeForProcess(processInfo =>
             {
                 TimeSpan duration = Utilities.ConvertSecondsToTimeSpan(durationSeconds);
+                TimeSpan timeout = Utilities.ConvertSecondsToTimeSpan(timeoutSeconds);
 
                 var aggregateConfiguration = TraceUtilities.GetTraceConfiguration(profile, _counterOptions.CurrentValue);
 
-                return StartTrace(processInfo, aggregateConfiguration, duration, egressProvider, tags);
+                return StartTrace(processInfo, aggregateConfiguration, duration, egressProvider, tags, timeout);
             }, processKey, Utilities.ArtifactType_Trace);
         }
 
@@ -546,7 +573,8 @@ namespace Microsoft.Diagnostics.Monitoring.WebApi.Controllers
             string? name,
             int durationSeconds,
             string? egressProvider,
-            string? tags)
+            string? tags,
+            int timeoutSeconds)
         {
             ProcessKey? processKey = Utilities.GetProcessKey(pid, uid, name);
 
@@ -562,10 +590,11 @@ namespace Microsoft.Diagnostics.Monitoring.WebApi.Controllers
                 }
 
                 TimeSpan duration = Utilities.ConvertSecondsToTimeSpan(durationSeconds);
+                TimeSpan timeout = Utilities.ConvertSecondsToTimeSpan(timeoutSeconds);
 
                 var traceConfiguration = TraceUtilities.GetTraceConfiguration(configuration.Providers, configuration.RequestRundown, configuration.BufferSizeInMB);
 
-                return StartTrace(processInfo, traceConfiguration, duration, egressProvider, tags);
+                return StartTrace(processInfo, traceConfiguration, duration, egressProvider, tags, timeout);
             }, processKey, Utilities.ArtifactType_Trace);
         }
 
@@ -576,13 +605,15 @@ namespace Microsoft.Diagnostics.Monitoring.WebApi.Controllers
             int durationSeconds,
             LogLevel? level,
             string? egressProvider,
-            string? tags)
+            string? tags,
+            int timeoutSeconds)
         {
             ProcessKey? processKey = Utilities.GetProcessKey(pid, uid, name);
 
             return InvokeForProcess(processInfo =>
             {
                 TimeSpan duration = Utilities.ConvertSecondsToTimeSpan(durationSeconds);
+                TimeSpan timeout = Utilities.ConvertSecondsToTimeSpan(timeoutSeconds);
 
                 var settings = new EventLogsPipelineSettings()
                 {
@@ -600,7 +631,7 @@ namespace Microsoft.Diagnostics.Monitoring.WebApi.Controllers
                     settings.UseAppFilters = true;
                 }
 
-                return StartLogs(processInfo, settings, egressProvider, tags);
+                return StartLogs(processInfo, settings, egressProvider, tags, timeout);
             }, processKey, Utilities.ArtifactType_Logs);
         }
 
@@ -611,13 +642,15 @@ namespace Microsoft.Diagnostics.Monitoring.WebApi.Controllers
             string? name,
             int durationSeconds,
             string? egressProvider,
-            string? tags)
+            string? tags,
+            int timeoutSeconds)
         {
             ProcessKey? processKey = Utilities.GetProcessKey(pid, uid, name);
 
             return InvokeForProcess(processInfo =>
             {
                 TimeSpan duration = Utilities.ConvertSecondsToTimeSpan(durationSeconds);
+                TimeSpan timeout = Utilities.ConvertSecondsToTimeSpan(timeoutSeconds);
 
                 var settings = new EventLogsPipelineSettings()
                 {
@@ -627,7 +660,7 @@ namespace Microsoft.Diagnostics.Monitoring.WebApi.Controllers
                     UseAppFilters = configuration.UseAppFilters
                 };
 
-                return StartLogs(processInfo, settings, egressProvider, tags);
+                return StartLogs(processInfo, settings, egressProvider, tags, timeout);
             }, processKey, Utilities.ArtifactType_Logs);
         }
 
@@ -708,6 +741,7 @@ namespace Microsoft.Diagnostics.Monitoring.WebApi.Controllers
                     operation,
                     processInfo,
                     tags,
+                    Timeout.InfiniteTimeSpan,
                     format != CapturedParameterFormat.PlainText);
             }, processKey, Utilities.ArtifactType_Parameters);
         }
@@ -739,7 +773,8 @@ namespace Microsoft.Diagnostics.Monitoring.WebApi.Controllers
                     egressProvider,
                     operation,
                     processInfo,
-                    tags);
+                    tags,
+                    Timeout.InfiniteTimeSpan);
             }, processKey, Utilities.ArtifactType_Stacks);
         }
 
@@ -753,7 +788,8 @@ namespace Microsoft.Diagnostics.Monitoring.WebApi.Controllers
             MonitoringSourceConfiguration configuration,
             TimeSpan duration,
             string? egressProvider,
-            string? tags)
+            string? tags,
+            TimeSpan timeout)
         {
             IArtifactOperation traceOperation = _traceOperationFactory.Create(
                 processInfo.EndpointInfo,
@@ -765,14 +801,16 @@ namespace Microsoft.Diagnostics.Monitoring.WebApi.Controllers
                 egressProvider,
                 traceOperation,
                 processInfo,
-                tags);
+                tags,
+                timeout);
         }
 
         private Task<IResult> StartLogs(
             IProcessInfo processInfo,
             EventLogsPipelineSettings settings,
             string? egressProvider,
-            string? tags)
+            string? tags,
+            TimeSpan timeout)
         {
             LogFormat? format = ComputeLogFormat(Request.GetTypedHeaders().Accept);
             if (null == format)
@@ -794,6 +832,7 @@ namespace Microsoft.Diagnostics.Monitoring.WebApi.Controllers
                 logsOperation,
                 processInfo,
                 tags,
+                timeout,
                 format != LogFormat.PlainText);
         }
 

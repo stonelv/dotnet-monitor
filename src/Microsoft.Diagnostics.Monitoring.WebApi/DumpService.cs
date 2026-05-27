@@ -66,15 +66,29 @@ namespace Microsoft.Diagnostics.Monitoring.WebApi
             {
                 if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
                 {
-                    // Get the process
                     Process process = Process.GetProcessById(endpointInfo.ProcessId);
-                    await Dumper.CollectDumpAsync(process, dumpFilePath, dumpType);
+                    await Task.Run(() => Dumper.CollectDumpAsync(process, dumpFilePath, dumpType), token)
+                        .WaitAsync(token);
                 }
                 else
                 {
                     var client = new DiagnosticsClient(endpointInfo.Endpoint);
                     await client.WriteDumpAsync(dumpType, dumpFilePath, logDumpGeneration: false, token);
                 }
+            }
+            catch
+            {
+                try
+                {
+                    if (File.Exists(dumpFilePath))
+                    {
+                        File.Delete(dumpFilePath);
+                    }
+                }
+                catch
+                {
+                }
+                throw;
             }
             finally
             {
