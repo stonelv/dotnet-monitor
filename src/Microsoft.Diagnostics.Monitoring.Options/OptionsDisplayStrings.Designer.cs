@@ -1479,6 +1479,15 @@ namespace Microsoft.Diagnostics.Monitoring.WebApi {
         }
         
         /// <summary>
+        ///   Looks up a localized string similar to The wall-clock timeout in seconds for collection operations (dump, trace, logs, etc.). Use -1 for no timeout. Default is 300 seconds (5 minutes)..
+        /// </summary>
+        public static string DisplayAttributeDescription_StorageOptions_CollectionOperationTimeoutSeconds {
+            get {
+                return ResourceManager.GetString("DisplayAttributeDescription_StorageOptions_CollectionOperationTimeoutSeconds", resourceCulture);
+            }
+        }
+
+        /// <summary>
         ///   Looks up a localized string similar to The location to which libraries shared with target processes will be copied at startup..
         /// </summary>
         public static string DisplayAttributeDescription_StorageOptions_SharedLibraryPath {

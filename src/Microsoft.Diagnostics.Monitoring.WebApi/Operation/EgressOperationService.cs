@@ -1,7 +1,9 @@
 ﻿// Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
 using System;
 using System.Threading;
 using System.Threading.Tasks;
@@ -37,12 +39,24 @@ namespace Microsoft.Diagnostics.Monitoring.WebApi
         // Internal for testing.
         internal async Task ExecuteEgressOperationAsync(EgressRequest egressRequest, CancellationToken stoppingToken)
         {
+            IOptionsMonitor<StorageOptions> storageOptions = _serviceProvider.GetRequiredService<IOptionsMonitor<StorageOptions>>();
+            int timeoutSeconds = storageOptions.CurrentValue.GetCollectionOperationTimeoutSeconds();
+
             //We have two stopping tokens, one per item that can be triggered via Delete
             //and if we are stopping the service
             using (CancellationTokenSource linkedTokenSource =
                 CancellationTokenSource.CreateLinkedTokenSource(egressRequest.CancellationTokenSource.Token, stoppingToken))
             {
-                CancellationToken token = linkedTokenSource.Token;
+                // Apply wall-clock timeout if configured (value != -1)
+                using CancellationTokenSource? timeoutTokenSource = timeoutSeconds >= 0
+                    ? new CancellationTokenSource(TimeSpan.FromSeconds(timeoutSeconds))
+                    : null;
+
+                using CancellationTokenSource? effectiveTokenSource = timeoutTokenSource != null
+                    ? CancellationTokenSource.CreateLinkedTokenSource(linkedTokenSource.Token, timeoutTokenSource.Token)
+                    : null;
+
+                CancellationToken token = effectiveTokenSource?.Token ?? linkedTokenSource.Token;
                 token.ThrowIfCancellationRequested();
 
                 try

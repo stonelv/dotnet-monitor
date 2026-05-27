@@ -117,6 +117,18 @@ namespace Microsoft.Diagnostics.Monitoring.WebApi
                 logLevel: LogLevel.Information,
                 formatString: Strings.Message_GeneratedInProcessArtifact);
 
+        private static readonly Action<ILogger, int, string, Exception?> _deletedOrphanedDumpTempFiles =
+            LoggerMessage.Define<int, string>(
+                eventId: new EventId(19, "DeletedOrphanedDumpTempFiles"),
+                logLevel: LogLevel.Information,
+                formatString: Strings.LogFormatString_DeletedOrphanedDumpTempFiles);
+
+        private static readonly Action<ILogger, string, Exception?> _failedToDeleteOrphanedTempFile =
+            LoggerMessage.Define<string>(
+                eventId: new EventId(20, "FailedToDeleteOrphanedTempFile"),
+                logLevel: LogLevel.Warning,
+                formatString: Strings.LogFormatString_FailedToDeleteOrphanedTempFile);
+
         public static void RequestFailed(this ILogger logger, Exception ex)
         {
             _requestFailed(logger, ex);
@@ -205,6 +217,16 @@ namespace Microsoft.Diagnostics.Monitoring.WebApi
         public static void GeneratedInProcessArtifact(this ILogger logger)
         {
             _generatedInProcessArtifact(logger, null);
+        }
+
+        public static void DeletedOrphanedDumpTempFiles(this ILogger logger, int count, string folder)
+        {
+            _deletedOrphanedDumpTempFiles(logger, count, folder, null);
+        }
+
+        public static void FailedToDeleteOrphanedTempFile(this ILogger logger, string path, Exception ex)
+        {
+            _failedToDeleteOrphanedTempFile(logger, path, ex);
         }
     }
 }

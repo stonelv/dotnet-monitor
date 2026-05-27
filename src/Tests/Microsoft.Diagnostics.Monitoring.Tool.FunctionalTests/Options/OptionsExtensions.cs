@@ -194,6 +194,18 @@ namespace Microsoft.Diagnostics.Monitoring.TestCommon.Options
             return options;
         }
 
+        public static RootOptions SetCollectionOperationTimeout(this RootOptions options, int timeoutSeconds)
+        {
+            if (null == options.Storage)
+            {
+                options.Storage = new StorageOptions();
+            }
+
+            options.Storage.CollectionOperationTimeoutSeconds = timeoutSeconds;
+
+            return options;
+        }
+
         /// <summary>
         /// Sets AzureAd authentication. Use this overload for most operations, unless specifically testing Authentication or Authorization.
         /// </summary>

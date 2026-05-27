@@ -4,6 +4,7 @@
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using System;
 using System.IO;
 using System.Net.Http.Headers;
@@ -38,6 +39,10 @@ namespace Microsoft.Diagnostics.Monitoring.WebApi
                 .GetRequiredService<ILoggerFactory>()
                 .CreateLogger<OutputStreamResult>();
 
+            IOptionsMonitor<StorageOptions> storageOptions = context.RequestServices
+                .GetRequiredService<IOptionsMonitor<StorageOptions>>();
+            int timeoutSeconds = storageOptions.CurrentValue.GetCollectionOperationTimeoutSeconds();
+
             using var _ = logger.BeginScope(_scope);
 
             await context.InvokeAsync(async (token) =>
@@ -55,7 +60,7 @@ namespace Microsoft.Diagnostics.Monitoring.WebApi
                 await _action(context.Response.Body, token);
 
                 logger.WrittenToHttpStream();
-            }, logger);
+            }, logger, timeoutSeconds);
         }
     }
 }

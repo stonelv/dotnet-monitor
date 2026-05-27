@@ -76,6 +76,23 @@ namespace Microsoft.Diagnostics.Monitoring.WebApi
                     await client.WriteDumpAsync(dumpType, dumpFilePath, logDumpGeneration: false, token);
                 }
             }
+            catch
+            {
+                // On any failure (including cancellation), attempt to delete the temp dump file
+                // since it won't have an AutoDeleteFileStream to clean it up.
+                try
+                {
+                    if (File.Exists(dumpFilePath))
+                    {
+                        File.Delete(dumpFilePath);
+                    }
+                }
+                catch
+                {
+                    // Best effort cleanup - the startup cleanup service will handle orphans
+                }
+                throw;
+            }
             finally
             {
                 operationRegistration?.Dispose();

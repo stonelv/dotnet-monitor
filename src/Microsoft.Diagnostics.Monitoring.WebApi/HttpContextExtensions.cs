@@ -65,6 +65,30 @@ namespace Microsoft.Diagnostics.Monitoring.WebApi
                 await context.ProblemAsync(TypedResults.Problem(result.ProblemDetails));
             }
         }
+
+        public static async Task InvokeAsync(this HttpContext context, Func<CancellationToken, Task> action, ILogger logger, int timeoutSeconds)
+        {
+            Func<CancellationToken, Task<ExecutionResult<object>>> innerAction = async (CancellationToken token) =>
+            {
+                await action(token);
+                return ExecutionResult<object>.Empty();
+            };
+
+            // Link RequestAborted with a timeout CTS
+            using CancellationTokenSource? timeoutCts = timeoutSeconds >= 0
+                ? new CancellationTokenSource(TimeSpan.FromSeconds(timeoutSeconds))
+                : null;
+
+            CancellationToken effectiveToken = timeoutCts != null
+                ? CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, timeoutCts.Token).Token
+                : context.RequestAborted;
+
+            ExecutionResult<object> result = await ExecutionHelper.InvokeAsync(innerAction, logger, effectiveToken);
+            if (result.ProblemDetails != null)
+            {
+                await context.ProblemAsync(TypedResults.Problem(result.ProblemDetails));
+            }
+        }
     }
 
     public sealed class ExecutionResult<T>

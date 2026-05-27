@@ -23,5 +23,22 @@ namespace Microsoft.Diagnostics.Monitoring.WebApi
             ResourceType = typeof(OptionsDisplayStrings),
             Description = nameof(OptionsDisplayStrings.DisplayAttributeDescription_StorageOptions_SharedLibraryPath))]
         public string? SharedLibraryPath { get; set; }
+
+        [Display(
+            ResourceType = typeof(OptionsDisplayStrings),
+            Description = nameof(OptionsDisplayStrings.DisplayAttributeDescription_StorageOptions_CollectionOperationTimeoutSeconds))]
+        [Range(-1, int.MaxValue)]
+        public int? CollectionOperationTimeoutSeconds { get; set; }
+    }
+
+    internal static class StorageOptionsDefaults
+    {
+        public const int CollectionOperationTimeoutSeconds = 300; // 5 minutes
+    }
+
+    internal static class StorageOptionsExtensions
+    {
+        public static int GetCollectionOperationTimeoutSeconds(this StorageOptions options) =>
+            options.CollectionOperationTimeoutSeconds.GetValueOrDefault(StorageOptionsDefaults.CollectionOperationTimeoutSeconds);
     }
 }

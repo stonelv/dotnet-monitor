@@ -12,6 +12,7 @@ namespace Microsoft.Diagnostics.Monitoring.WebApi
             services.AddSingleton<IEgressOperationQueue, EgressOperationQueue>();
             services.AddSingleton<IEgressOperationStore, EgressOperationStore>();
             services.AddHostedService<EgressOperationService>();
+            services.AddHostedService<DumpTempFileCleanupService>();
             return services;
         }
     }
