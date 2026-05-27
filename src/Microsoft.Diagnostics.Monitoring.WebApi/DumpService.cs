@@ -64,11 +64,33 @@ namespace Microsoft.Diagnostics.Monitoring.WebApi
 
             try
             {
+                token.ThrowIfCancellationRequested();
+
                 if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
                 {
                     // Get the process
                     Process process = Process.GetProcessById(endpointInfo.ProcessId);
-                    await Dumper.CollectDumpAsync(process, dumpFilePath, dumpType);
+                    // Dumper.CollectDumpAsync does not accept a cancellation token; use
+                    // WaitAsync(token) so the caller observes the token immediately.
+                    Task dumpTask = Dumper.CollectDumpAsync(process, dumpFilePath, dumpType);
+                    try
+                    {
+                        await dumpTask.WaitAsync(token);
+                    }
+                    catch (OperationCanceledException) when (token.IsCancellationRequested)
+                    {
+                        // The Windows dump cannot be aborted mid-collection. Register a
+                        // continuation that cleans up the temp file once the underlying
+                        // dump task eventually completes (whether successfully or not).
+                        // The returned task is fire-and-forget and intentionally not awaited.
+                        _ = dumpTask.ContinueWith(
+                            static (_, state) => TryDeleteFile((string)state!),
+                            dumpFilePath,
+                            CancellationToken.None,
+                            TaskContinuationOptions.ExecuteSynchronously,
+                            TaskScheduler.Default);
+                        throw;
+                    }
                 }
                 else
                 {
@@ -76,12 +98,43 @@ namespace Microsoft.Diagnostics.Monitoring.WebApi
                     await client.WriteDumpAsync(dumpType, dumpFilePath, logDumpGeneration: false, token);
                 }
             }
+            catch (Exception)
+            {
+                // Clean up the dump temp file on any failure (cancellation, target process
+                // gone, I/O error, etc.). On the success path the AutoDeleteFileStream
+                // wrapper handles deletion via FileOptions.DeleteOnClose.
+                TryDeleteFile(dumpFilePath);
+                throw;
+            }
             finally
             {
                 operationRegistration?.Dispose();
             }
 
             return new AutoDeleteFileStream(dumpFilePath);
+        }
+
+        /// <summary>
+        /// Best-effort deletion of a file. Used to clean up dump temp files when the dump
+        /// operation fails or is cancelled before the <see cref="AutoDeleteFileStream"/> can
+        /// be created. Silently swallows exceptions because on Windows the file may still be
+        /// locked by a non-cancellable <c>Dumper.CollectDumpAsync</c> that completed in the
+        /// background after a <c>WaitAsync(token)</c> timeout — in that scenario, the
+        /// <c>ContinueWith</c> registered above will perform the cleanup.
+        /// </summary>
+        private static void TryDeleteFile(string path)
+        {
+            try
+            {
+                if (File.Exists(path))
+                {
+                    File.Delete(path);
+                }
+            }
+            catch
+            {
+                // Best-effort cleanup.
+            }
         }
 
         private bool IsListenMode => _portOptions.CurrentValue.GetConnectionMode() == DiagnosticPortConnectionMode.Listen;

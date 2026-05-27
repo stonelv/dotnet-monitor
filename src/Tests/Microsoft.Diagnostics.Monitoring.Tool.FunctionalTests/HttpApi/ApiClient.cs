@@ -717,6 +717,32 @@ namespace Microsoft.Diagnostics.Monitoring.Tool.FunctionalTests.HttpApi
             throw await CreateUnexpectedStatusCodeExceptionAsync(response).ConfigureAwait(false);
         }
 
+        /// <summary>
+        /// GET <![CDATA[/dump?pid={pid}&type={type}&egressProvider={egressProvider}]]>
+        /// </summary>
+        public async Task<OperationResponse> EgressDumpAsync(int processId, DumpType dumpType, string egressProvider, string tags, CancellationToken token)
+        {
+            string tagsQuery = string.IsNullOrEmpty(tags) ? string.Empty : $"&tags={tags}";
+            string uri = FormattableString.Invariant($"/dump?pid={processId}&type={dumpType:G}&egressProvider={egressProvider}{tagsQuery}");
+            using HttpRequestMessage request = new(HttpMethod.Get, uri);
+            using HttpResponseMessage response = await SendAndLogAsync(request, HttpCompletionOption.ResponseContentRead, token).ConfigureAwait(false);
+
+            switch (response.StatusCode)
+            {
+                case HttpStatusCode.Accepted:
+                    return new OperationResponse(response.StatusCode, response.Headers.Location);
+                case HttpStatusCode.BadRequest:
+                case HttpStatusCode.TooManyRequests:
+                    ValidateContentType(response, ContentTypes.ApplicationProblemJson);
+                    throw await CreateValidationProblemDetailsExceptionAsync(response).ConfigureAwait(false);
+                case HttpStatusCode.Unauthorized:
+                    ThrowIfNotSuccess(response);
+                    break;
+            }
+
+            throw await CreateUnexpectedStatusCodeExceptionAsync(response).ConfigureAwait(false);
+        }
+
         public async Task<List<OperationSummary>> GetOperations(string tags, CancellationToken token)
         {
             string tagsQuery = string.IsNullOrEmpty(tags) ? string.Empty : $"?tags={tags}";
