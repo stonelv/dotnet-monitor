@@ -49,6 +49,14 @@ namespace Microsoft.Diagnostics.Monitoring.WebApi
 
         public static async Task InvokeAsync(this HttpContext context, Func<CancellationToken, Task> action, ILogger logger)
         {
+            await InvokeAsync(context, action, logger, context.RequestAborted);
+        }
+
+        /// <summary>
+        /// Overload that accepts a custom CancellationToken (e.g., linked with server-side timeout).
+        /// </summary>
+        public static async Task InvokeAsync(this HttpContext context, Func<CancellationToken, Task> action, ILogger logger, CancellationToken cancellationToken)
+        {
             //We want to handle two scenarios:
             //1) These functions are part of an ExecuteResultAsync implementation, in which case
             //they don't need to return anything. (The delegate below handles this case).
@@ -59,7 +67,7 @@ namespace Microsoft.Diagnostics.Monitoring.WebApi
                 return ExecutionResult<object>.Empty();
             };
 
-            ExecutionResult<object> result = await ExecutionHelper.InvokeAsync(innerAction, logger, context.RequestAborted);
+            ExecutionResult<object> result = await ExecutionHelper.InvokeAsync(innerAction, logger, cancellationToken);
             if (result.ProblemDetails != null)
             {
                 await context.ProblemAsync(TypedResults.Problem(result.ProblemDetails));

@@ -36,28 +36,14 @@ namespace Microsoft.Diagnostics.Monitoring.WebApi
                 throw new ArgumentNullException(nameof(endpointInfo));
             }
 
-            // Read current options once to ensure consistency throughout the operation.
-            StorageOptions options = _storageOptions.CurrentValue;
-
             // Guaranteed to not be null by StoragePostConfigureOptions.PostConfigure.
-            string dumpTempFolder = options.DumpTempFolder!;
+            string dumpTempFolder = _storageOptions.CurrentValue.DumpTempFolder!;
 
             // Ensure folder exists before issue command.
             if (!Directory.Exists(dumpTempFolder))
             {
                 Directory.CreateDirectory(dumpTempFolder);
             }
-
-            // Link the caller's cancellation token with the configured server-side timeout.
-            // If OperationTimeoutSeconds is null or negative (-1), no timeout is applied.
-            int? timeoutSeconds = options.OperationTimeoutSeconds;
-            using CancellationTokenSource? timeoutCts = (timeoutSeconds.HasValue && timeoutSeconds.Value >= 0)
-                ? new CancellationTokenSource(TimeSpan.FromSeconds(timeoutSeconds.Value))
-                : null;
-            using CancellationTokenSource? linkedCts = timeoutCts is not null
-                ? CancellationTokenSource.CreateLinkedTokenSource(token, timeoutCts.Token)
-                : null;
-            CancellationToken effectiveToken = linkedCts?.Token ?? token;
 
             string dumpFilePath = Path.Combine(dumpTempFolder, FormattableString.Invariant($"{Guid.NewGuid()}_{endpointInfo.ProcessId}"));
             DumpType dumpType = MapDumpType(mode);

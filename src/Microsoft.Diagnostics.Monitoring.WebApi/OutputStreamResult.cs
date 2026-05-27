@@ -18,17 +18,29 @@ namespace Microsoft.Diagnostics.Monitoring.WebApi
         private readonly string _contentType;
         private readonly string? _fileDownloadName;
         private readonly KeyValueLogScope _scope;
+        private readonly TimeSpan? _serverTimeout;
 
         public OutputStreamResult(Func<Stream, CancellationToken, Task> action, string contentType, string? fileDownloadName, KeyValueLogScope scope)
+            : this(action, contentType, fileDownloadName, scope, serverTimeout: null)
+        {
+        }
+
+        public OutputStreamResult(Func<Stream, CancellationToken, Task> action, string contentType, string? fileDownloadName, KeyValueLogScope scope, TimeSpan? serverTimeout)
         {
             _contentType = contentType;
             _fileDownloadName = fileDownloadName;
             _action = action;
             _scope = scope;
+            _serverTimeout = serverTimeout;
         }
 
         public OutputStreamResult(IArtifactOperation operation, string? fileDownloadName, KeyValueLogScope scope)
-            : this(operation.ExecuteAsync, operation.ContentType, fileDownloadName, scope)
+            : this(operation.ExecuteAsync, operation.ContentType, fileDownloadName, scope, serverTimeout: null)
+        {
+        }
+
+        public OutputStreamResult(IArtifactOperation operation, string? fileDownloadName, KeyValueLogScope scope, TimeSpan? serverTimeout)
+            : this(operation.ExecuteAsync, operation.ContentType, fileDownloadName, scope, serverTimeout)
         {
         }
 
