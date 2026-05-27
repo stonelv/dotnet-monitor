@@ -50,6 +50,8 @@ namespace Microsoft.Diagnostics.Tools.Monitor.CollectionRules.Actions
                 _counterOptions = serviceProvider.GetRequiredService<IOptionsMonitor<GlobalCounterOptions>>();
             }
 
+            protected override TimeSpan? OperationTimeout => Options.OperationTimeout;
+
             protected override EgressOperation CreateArtifactOperation(CollectionRuleMetadata? collectionRuleMetadata)
             {
                 TimeSpan duration = Options.Duration.GetValueOrDefault(TimeSpan.Parse(CollectTraceOptionsDefaults.Duration));

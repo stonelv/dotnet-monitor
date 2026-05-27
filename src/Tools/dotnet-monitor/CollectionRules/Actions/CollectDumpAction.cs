@@ -48,6 +48,8 @@ namespace Microsoft.Diagnostics.Tools.Monitor.CollectionRules.Actions
                 _dumpOperationFactory = serviceProvider.GetRequiredService<IDumpOperationFactory>();
             }
 
+            protected override TimeSpan? OperationTimeout => Options.OperationTimeout;
+
             protected override EgressOperation CreateArtifactOperation(CollectionRuleMetadata? collectionRuleMetadata)
             {
                 DumpType dumpType = Options.Type.GetValueOrDefault(CollectDumpOptionsDefaults.Type);

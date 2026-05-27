@@ -26,15 +26,27 @@ namespace Microsoft.Diagnostics.Tools.Monitor.CollectionRules.Actions
 
         protected abstract EgressOperation CreateArtifactOperation(CollectionRuleMetadata? collectionRuleMetadata);
 
+        /// <summary>
+        /// Gets the operation timeout for the artifact collection. If null, no timeout is applied.
+        /// Derived classes can override this to provide a timeout value.
+        /// </summary>
+        protected virtual TimeSpan? OperationTimeout => null;
+
         protected override async Task<CollectionRuleActionResult> ExecuteCoreAsync(CollectionRuleMetadata? collectionRuleMetadata, CancellationToken token)
         {
             EgressOperation egressOperation = CreateArtifactOperation(collectionRuleMetadata);
+
+            // If an operation timeout is specified, create a linked CTS that will cancel after the timeout.
+            // This ensures the operation is cancelled (and resources cleaned up) if it takes too long.
+            CancellationToken effectiveToken = token;
+            using CancellationTokenSource? timeoutCts = CreateTimeoutCts(token, ref effectiveToken);
+
             Task<ExecutionResult<EgressResult>> executeTask = EgressOperationStore.ExecuteOperation(egressOperation);
 
-            await egressOperation.Started.WaitAsync(token).ConfigureAwait(false);
+            await egressOperation.Started.WaitAsync(effectiveToken).ConfigureAwait(false);
             TrySetStarted();
 
-            ExecutionResult<EgressResult> result = await executeTask.WaitAsync(token).ConfigureAwait(false);
+            ExecutionResult<EgressResult> result = await executeTask.WaitAsync(effectiveToken).ConfigureAwait(false);
             if (null != result.Exception)
             {
                 throw new CollectionRuleActionException(result.Exception);
@@ -48,6 +60,19 @@ namespace Microsoft.Diagnostics.Tools.Monitor.CollectionRules.Actions
                         { CollectionRuleActionConstants.EgressPathOutputValueName, artifactPath }
                     }
             };
+        }
+
+        private CancellationTokenSource? CreateTimeoutCts(CancellationToken token, ref CancellationToken effectiveToken)
+        {
+            TimeSpan? timeout = OperationTimeout;
+            if (timeout.HasValue)
+            {
+                CancellationTokenSource timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(token);
+                timeoutCts.CancelAfter(timeout.Value);
+                effectiveToken = timeoutCts.Token;
+                return timeoutCts;
+            }
+            return null;
         }
     }
 }

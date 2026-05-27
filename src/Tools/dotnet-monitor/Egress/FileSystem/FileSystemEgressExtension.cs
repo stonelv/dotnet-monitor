@@ -101,7 +101,27 @@ namespace Microsoft.Diagnostics.Tools.Monitor.Egress.FileSystem
             }
             else
             {
-                await WriteFileAsync(action, targetPath, token);
+                try
+                {
+                    await WriteFileAsync(action, targetPath, token);
+                }
+                catch
+                {
+                    // Clean up the target file if the operation fails (e.g., due to cancellation or timeout).
+                    // This ensures no partial artifacts are left behind.
+                    try
+                    {
+                        if (File.Exists(targetPath))
+                        {
+                            File.Delete(targetPath);
+                        }
+                    }
+                    catch (Exception cleanupEx)
+                    {
+                        _logger?.IntermediateFileDeletionFailed(targetPath, cleanupEx);
+                    }
+                    throw;
+                }
             }
 
             _logger?.EgressProviderSavedStream(EgressProviderTypes.FileSystem, targetPath);

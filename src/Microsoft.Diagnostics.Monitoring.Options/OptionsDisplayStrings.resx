@@ -610,6 +610,9 @@
   <data name="DisplayAttributeDescription_CollectArtifactOptions_Duration" xml:space="preserve">
     <value>The duration of time in which the artifact is collected.</value>
   </data>
+  <data name="DisplayAttributeDescription_CollectArtifactOptions_OperationTimeout" xml:space="preserve">
+    <value>The timeout for the artifact collection operation. If the operation does not complete within this time, it will be cancelled. A value of null indicates no timeout.</value>
+  </data>
   <data name="DisplayAttributeDescription_CollectArtifactOptions_Egress" xml:space="preserve">
     <value>The name of the egress provider to which the artifact is egressed.</value>
   </data>

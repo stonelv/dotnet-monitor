@@ -275,13 +275,22 @@ namespace Microsoft.Diagnostics.Monitoring.WebApi {
                 return ResourceManager.GetString("DisplayAttributeDescription_CollectArtifactOptions_Duration", resourceCulture);
             }
         }
-        
+
         /// <summary>
         ///   Looks up a localized string similar to The name of the egress provider to which the artifact is egressed..
         /// </summary>
         public static string DisplayAttributeDescription_CollectArtifactOptions_Egress {
             get {
                 return ResourceManager.GetString("DisplayAttributeDescription_CollectArtifactOptions_Egress", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to The timeout for the artifact collection operation. If the operation does not complete within this time, it will be cancelled. A value of null indicates no timeout..
+        /// </summary>
+        public static string DisplayAttributeDescription_CollectArtifactOptions_OperationTimeout {
+            get {
+                return ResourceManager.GetString("DisplayAttributeDescription_CollectArtifactOptions_OperationTimeout", resourceCulture);
             }
         }
         
