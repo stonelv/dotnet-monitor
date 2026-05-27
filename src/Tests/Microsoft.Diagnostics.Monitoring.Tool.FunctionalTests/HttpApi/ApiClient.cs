@@ -719,6 +719,113 @@ namespace Microsoft.Diagnostics.Monitoring.Tool.FunctionalTests.HttpApi
             throw await CreateUnexpectedStatusCodeExceptionAsync(response).ConfigureAwait(false);
         }
 
+        public async Task<OperationResponse> EgressDumpAsync(int processId, DumpType dumpType, string egressProvider, CancellationToken token, int? timeoutSeconds = null)
+        {
+            string timeoutQuery = timeoutSeconds.HasValue ? FormattableString.Invariant($"&timeoutSeconds={timeoutSeconds.Value}") : string.Empty;
+            string uri = FormattableString.Invariant($"/dump?pid={processId}&type={dumpType:G}&egressProvider={egressProvider}{timeoutQuery}");
+            using HttpRequestMessage request = new(HttpMethod.Get, uri);
+            using HttpResponseMessage response = await SendAndLogAsync(request, HttpCompletionOption.ResponseContentRead, token).ConfigureAwait(false);
+
+            switch (response.StatusCode)
+            {
+                case HttpStatusCode.Accepted:
+                    return new OperationResponse(response.StatusCode, response.Headers.Location);
+                case HttpStatusCode.BadRequest:
+                case HttpStatusCode.TooManyRequests:
+                    ValidateContentType(response, ContentTypes.ApplicationProblemJson);
+                    throw await CreateValidationProblemDetailsExceptionAsync(response).ConfigureAwait(false);
+                case HttpStatusCode.Unauthorized:
+                    ThrowIfNotSuccess(response);
+                    break;
+            }
+
+            throw await CreateUnexpectedStatusCodeExceptionAsync(response).ConfigureAwait(false);
+        }
+
+        public async Task<ResponseStreamHolder> HttpEgressDumpAsync(int processId, DumpType dumpType, CancellationToken token, int? timeoutSeconds = null)
+        {
+            string timeoutQuery = timeoutSeconds.HasValue ? FormattableString.Invariant($"&timeoutSeconds={timeoutSeconds.Value}") : string.Empty;
+            string uri = FormattableString.Invariant($"/dump?pid={processId}&type={dumpType:G}{timeoutQuery}");
+            using HttpRequestMessage request = new(HttpMethod.Get, uri);
+            request.Headers.Add(HeaderNames.Accept, ContentTypes.ApplicationOctetStream);
+
+            using DisposableBox<HttpResponseMessage> responseBox = new(
+                await SendAndLogAsync(
+                    request,
+                    HttpCompletionOption.ResponseHeadersRead,
+                    token).ConfigureAwait(false));
+
+            switch (responseBox.Value.StatusCode)
+            {
+                case HttpStatusCode.OK:
+                    ValidateContentType(responseBox.Value, ContentTypes.ApplicationOctetStream);
+                    return await ResponseStreamHolder.CreateAsync(responseBox).ConfigureAwait(false);
+                case HttpStatusCode.BadRequest:
+                case HttpStatusCode.TooManyRequests:
+                    ValidateContentType(responseBox.Value, ContentTypes.ApplicationProblemJson);
+                    throw await CreateValidationProblemDetailsExceptionAsync(responseBox.Value).ConfigureAwait(false);
+                case HttpStatusCode.Unauthorized:
+                case HttpStatusCode.NotFound:
+                    ThrowIfNotSuccess(responseBox.Value);
+                    break;
+            }
+
+            throw await CreateUnexpectedStatusCodeExceptionAsync(responseBox.Value).ConfigureAwait(false);
+        }
+
+        public async Task<OperationResponse> EgressLogsAsync(int processId, int durationSeconds, string egressProvider, CancellationToken token, int? timeoutSeconds = null)
+        {
+            string timeoutQuery = timeoutSeconds.HasValue ? FormattableString.Invariant($"&timeoutSeconds={timeoutSeconds.Value}") : string.Empty;
+            string uri = FormattableString.Invariant($"/logs?pid={processId}&egressProvider={egressProvider}&durationSeconds={durationSeconds}{timeoutQuery}");
+            using HttpRequestMessage request = new(HttpMethod.Get, uri);
+            request.Headers.Add(HeaderNames.Accept, ContentTypes.ApplicationNDJson);
+            using HttpResponseMessage response = await SendAndLogAsync(request, HttpCompletionOption.ResponseContentRead, token).ConfigureAwait(false);
+
+            switch (response.StatusCode)
+            {
+                case HttpStatusCode.Accepted:
+                    return new OperationResponse(response.StatusCode, response.Headers.Location);
+                case HttpStatusCode.BadRequest:
+                case HttpStatusCode.TooManyRequests:
+                    ValidateContentType(response, ContentTypes.ApplicationProblemJson);
+                    throw await CreateValidationProblemDetailsExceptionAsync(response).ConfigureAwait(false);
+                case HttpStatusCode.Unauthorized:
+                    ThrowIfNotSuccess(response);
+                    break;
+            }
+
+            throw await CreateUnexpectedStatusCodeExceptionAsync(response).ConfigureAwait(false);
+        }
+
+        public async Task<ResponseStreamHolder> HttpEgressLogsAsync(int processId, int durationSeconds, CancellationToken token, int? timeoutSeconds = null)
+        {
+            string timeoutQuery = timeoutSeconds.HasValue ? FormattableString.Invariant($"&timeoutSeconds={timeoutSeconds.Value}") : string.Empty;
+            string uri = FormattableString.Invariant($"/logs?pid={processId}&durationSeconds={durationSeconds}{timeoutQuery}");
+            using HttpRequestMessage request = new(HttpMethod.Get, uri);
+            request.Headers.Add(HeaderNames.Accept, ContentTypes.ApplicationNDJson);
+
+            using DisposableBox<HttpResponseMessage> responseBox = new(
+                await SendAndLogAsync(
+                    request,
+                    HttpCompletionOption.ResponseHeadersRead,
+                    token).ConfigureAwait(false));
+
+            switch (responseBox.Value.StatusCode)
+            {
+                case HttpStatusCode.OK:
+                    return await ResponseStreamHolder.CreateAsync(responseBox).ConfigureAwait(false);
+                case HttpStatusCode.BadRequest:
+                case HttpStatusCode.TooManyRequests:
+                    ValidateContentType(responseBox.Value, ContentTypes.ApplicationProblemJson);
+                    throw await CreateValidationProblemDetailsExceptionAsync(responseBox.Value).ConfigureAwait(false);
+                case HttpStatusCode.Unauthorized:
+                    ThrowIfNotSuccess(responseBox.Value);
+                    break;
+            }
+
+            throw await CreateUnexpectedStatusCodeExceptionAsync(responseBox.Value).ConfigureAwait(false);
+        }
+
         public async Task<List<OperationSummary>> GetOperations(string tags, CancellationToken token)
         {
             string tagsQuery = string.IsNullOrEmpty(tags) ? string.Empty : $"?tags={tags}";

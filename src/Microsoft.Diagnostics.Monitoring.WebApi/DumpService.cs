@@ -78,16 +78,7 @@ namespace Microsoft.Diagnostics.Monitoring.WebApi
             }
             catch
             {
-                try
-                {
-                    if (File.Exists(dumpFilePath))
-                    {
-                        File.Delete(dumpFilePath);
-                    }
-                }
-                catch
-                {
-                }
+                await TryDeleteFileWithRetryAsync(dumpFilePath);
                 throw;
             }
             finally
@@ -113,6 +104,35 @@ namespace Microsoft.Diagnostics.Monitoring.WebApi
             }
 
             public override bool CanSeek => false;
+        }
+
+        // On Windows the background Dumper.CollectDumpAsync may still hold the file when we
+        // attempt cleanup after WaitAsync cancellation. Retry a few times with a short delay.
+        private static async Task TryDeleteFileWithRetryAsync(string path, int maxAttempts = 3, int delayMs = 500)
+        {
+            for (int attempt = 0; attempt < maxAttempts; attempt++)
+            {
+                try
+                {
+                    if (File.Exists(path))
+                    {
+                        File.Delete(path);
+                    }
+                    return;
+                }
+                catch (IOException) when (attempt < maxAttempts - 1)
+                {
+                    await Task.Delay(delayMs);
+                }
+                catch (UnauthorizedAccessException) when (attempt < maxAttempts - 1)
+                {
+                    await Task.Delay(delayMs);
+                }
+                catch
+                {
+                    return;
+                }
+            }
         }
 
         private static DumpType MapDumpType(Models.DumpType dumpType)
