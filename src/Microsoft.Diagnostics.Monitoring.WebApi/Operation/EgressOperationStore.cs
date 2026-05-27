@@ -87,8 +87,9 @@ namespace Microsoft.Diagnostics.Monitoring.WebApi
             }
             catch (TaskCanceledException) when (cancellationToken.IsCancellationRequested)
             {
-                // Return a failed result indicating cancellation
-                return ExecutionResult<EgressResult>.Failed(new OperationCanceledException());
+                // Throw OperationCanceledException directly to avoid double-wrapping.
+                // The caller (CollectionRuleEgressActionBase) will catch this and handle it appropriately.
+                throw new OperationCanceledException(cancellationToken);
             }
             finally
             {

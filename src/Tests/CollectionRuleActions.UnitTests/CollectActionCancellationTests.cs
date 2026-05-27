@@ -8,7 +8,6 @@ using Microsoft.Diagnostics.Monitoring.WebApi;
 using Microsoft.Diagnostics.Monitoring.WebApi.Models;
 using Microsoft.Diagnostics.Tools.Monitor.CollectionRules;
 using Microsoft.Diagnostics.Tools.Monitor.CollectionRules.Actions;
-using Microsoft.Diagnostics.Tools.Monitor.CollectionRules.Exceptions;
 using Microsoft.Diagnostics.Tools.Monitor.CollectionRules.Options;
 using Microsoft.Diagnostics.Tools.Monitor.CollectionRules.Options.Actions;
 using Microsoft.Extensions.DependencyInjection;
@@ -53,7 +52,7 @@ namespace CollectionRuleActions.UnitTests
         /// Tests that the CollectDump action is cancelled when the OperationTimeout is reached.
         /// Uses a very short timeout (1 second) with a Full dump type which takes longer to complete.
         /// Verifies that:
-        /// 1. The operation throws CollectionRuleActionException with OperationCanceledException inner
+        /// 1. The operation throws OperationCanceledException (or derived TaskCanceledException)
         /// 2. No partial dump files are left behind
         /// </summary>
         [Theory]
@@ -106,17 +105,11 @@ namespace CollectionRuleActions.UnitTests
                     // Record file count before operation
                     int fileCountBefore = Directory.GetFiles(egressDirectory).Length;
 
-                    // The operation should fail due to timeout
-                    CollectionRuleActionException exception = await Assert.ThrowsAsync<CollectionRuleActionException>(
+                    // The operation should fail due to timeout with OperationCanceledException
+                    OperationCanceledException exception = await Assert.ThrowsAnyAsync<OperationCanceledException>(
                         () => ActionTestsHelper.ExecuteAndDisposeAsync(action, TestTimeout));
 
-                    // Verify the inner exception is OperationCanceledException or TaskCanceledException
-                    Assert.True(
-                        exception.InnerException is OperationCanceledException ||
-                        exception.InnerException is TaskCanceledException,
-                        $"Expected OperationCanceledException or TaskCanceledException, got {exception.InnerException?.GetType().Name}");
-
-                    _outputHelper.WriteLine($"Operation cancelled as expected with inner exception: {exception.InnerException.GetType().Name}");
+                    _outputHelper.WriteLine($"Operation cancelled as expected with exception: {exception.GetType().Name}");
 
                     // Verify no partial dump files are left behind using polling
                     await WaitForFileCleanup(egressDirectory, fileCountBefore, "dump files");
@@ -134,7 +127,7 @@ namespace CollectionRuleActions.UnitTests
         /// Tests that the CollectTrace action is cancelled when the OperationTimeout is reached.
         /// Uses a long Duration but a short OperationTimeout to trigger the timeout.
         /// Verifies that:
-        /// 1. The operation throws CollectionRuleActionException with OperationCanceledException inner
+        /// 1. The operation throws OperationCanceledException (or derived TaskCanceledException)
         /// 2. No partial trace files are left behind
         /// </summary>
         [Theory]
@@ -187,16 +180,11 @@ namespace CollectionRuleActions.UnitTests
 
                     int fileCountBefore = Directory.GetFiles(egressDirectory).Length;
 
-                    // The operation should fail due to timeout
-                    CollectionRuleActionException exception = await Assert.ThrowsAsync<CollectionRuleActionException>(
+                    // The operation should fail due to timeout with OperationCanceledException
+                    OperationCanceledException exception = await Assert.ThrowsAnyAsync<OperationCanceledException>(
                         () => ActionTestsHelper.ExecuteAndDisposeAsync(action, TestTimeout));
 
-                    Assert.True(
-                        exception.InnerException is OperationCanceledException ||
-                        exception.InnerException is TaskCanceledException,
-                        $"Expected OperationCanceledException or TaskCanceledException, got {exception.InnerException?.GetType().Name}");
-
-                    _outputHelper.WriteLine($"Operation cancelled as expected with inner exception: {exception.InnerException.GetType().Name}");
+                    _outputHelper.WriteLine($"Operation cancelled as expected with exception: {exception.GetType().Name}");
 
                     // Verify no partial trace files are left behind using polling
                     await WaitForFileCleanup(egressDirectory, fileCountBefore, "trace files");
@@ -279,7 +267,7 @@ namespace CollectionRuleActions.UnitTests
         /// Tests that the CollectLogs action is cancelled when the OperationTimeout is reached.
         /// Uses a long Duration but a short OperationTimeout to trigger the timeout.
         /// Verifies that:
-        /// 1. The operation throws CollectionRuleActionException with OperationCanceledException inner
+        /// 1. The operation throws OperationCanceledException (or derived TaskCanceledException)
         /// 2. No partial log files are left behind
         /// </summary>
         [Theory]
@@ -332,16 +320,11 @@ namespace CollectionRuleActions.UnitTests
 
                     int fileCountBefore = Directory.GetFiles(egressDirectory).Length;
 
-                    // The operation should fail due to timeout
-                    CollectionRuleActionException exception = await Assert.ThrowsAsync<CollectionRuleActionException>(
+                    // The operation should fail due to timeout with OperationCanceledException
+                    OperationCanceledException exception = await Assert.ThrowsAnyAsync<OperationCanceledException>(
                         () => ActionTestsHelper.ExecuteAndDisposeAsync(action, TestTimeout));
 
-                    Assert.True(
-                        exception.InnerException is OperationCanceledException ||
-                        exception.InnerException is TaskCanceledException,
-                        $"Expected OperationCanceledException or TaskCanceledException, got {exception.InnerException?.GetType().Name}");
-
-                    _outputHelper.WriteLine($"Operation cancelled as expected with inner exception: {exception.InnerException.GetType().Name}");
+                    _outputHelper.WriteLine($"Operation cancelled as expected with exception: {exception.GetType().Name}");
 
                     // Verify no partial log files are left behind using polling
                     await WaitForFileCleanup(egressDirectory, fileCountBefore, "log files");
@@ -413,6 +396,177 @@ namespace CollectionRuleActions.UnitTests
                     string egressPath = ActionTestsHelper.ValidateEgressPath(result);
                     Assert.NotNull(egressPath);
                     _outputHelper.WriteLine($"Dump file created successfully: {egressPath}");
+
+                    await runner.SendCommandAsync(TestAppScenarios.AsyncWait.Commands.Continue);
+                });
+            });
+        }
+
+        #endregion
+
+        #region Disposal Cancellation Tests
+
+        /// <summary>
+        /// Tests that disposing an action while it's running cancels the underlying operation.
+        /// Verifies that the action throws OperationCanceledException (not CollectionRuleActionException).
+        /// </summary>
+        [Theory]
+        [MemberData(nameof(ActionTestsHelper.GetTfms), MemberType = typeof(ActionTestsHelper))]
+        public Task CollectTraceAction_DisposalCancelsOperation(TargetFrameworkMoniker tfm)
+        {
+            return RetryUtilities.RetryAsync(
+                func: () => CollectTraceAction_DisposalCancelsOperationCore(tfm),
+                shouldRetry: (Exception ex) => ex is TaskCanceledException,
+                outputHelper: _outputHelper);
+        }
+
+        private async Task CollectTraceAction_DisposalCancelsOperationCore(TargetFrameworkMoniker tfm)
+        {
+            using TemporaryDirectory tempDirectory = new(_outputHelper);
+            string egressDirectory = tempDirectory.FullName;
+
+            await TestHostHelper.CreateCollectionRulesHost(_outputHelper, rootOptions =>
+            {
+                rootOptions.AddFileSystemEgress(ActionTestsConstants.ExpectedEgressProvider, egressDirectory);
+
+                rootOptions.CreateCollectionRule(DefaultRuleName)
+                    .AddCollectTraceAction(TraceProfile.Cpu, ActionTestsConstants.ExpectedEgressProvider, options =>
+                    {
+                        // Long duration so the operation doesn't complete before we dispose
+                        options.Duration = TimeSpan.FromMinutes(5);
+                    })
+                    .SetStartupTrigger();
+            }, async host =>
+            {
+                CollectTraceOptions options = ActionTestsHelper.GetActionOptions<CollectTraceOptions>(host, DefaultRuleName);
+
+                ICollectionRuleActionFactoryProxy factory;
+                Assert.True(host.Services.GetService<ICollectionRuleActionOperations>().TryCreateFactory(KnownCollectionRuleActions.CollectTrace, out factory));
+
+                EndpointInfoSourceCallback callback = new(_outputHelper);
+                await using ServerSourceHolder sourceHolder = await _endpointUtilities.StartServerAsync(callback);
+
+                await using AppRunner runner = _endpointUtilities.CreateAppRunner(Assembly.GetExecutingAssembly(), sourceHolder.TransportName, tfm);
+
+                Task<IProcessInfo> processInfoTask = callback.WaitAddedProcessInfoAsync(runner, CommonTestTimeouts.StartProcess);
+
+                await runner.ExecuteAsync(async () =>
+                {
+                    IProcessInfo processInfo = await processInfoTask;
+
+                    ICollectionRuleAction action = factory.Create(processInfo, options);
+
+                    int fileCountBefore = Directory.GetFiles(egressDirectory).Length;
+
+                    // Start the action but dispose it shortly after
+                    using CancellationTokenSource startCts = new(TestTimeout);
+                    await action.StartAsync(startCts.Token);
+
+                    // Give the operation time to start writing
+                    await Task.Delay(500);
+
+                    // Dispose the action - this should cancel the operation
+                    await DisposableHelper.DisposeAsync(action);
+
+                    // Wait for completion should throw OperationCanceledException (not CollectionRuleActionException)
+                    // because disposal cancels the internal token
+                    OperationCanceledException exception = await Assert.ThrowsAnyAsync<OperationCanceledException>(
+                        () => action.WaitForCompletionAsync(startCts.Token));
+
+                    _outputHelper.WriteLine($"Disposal cancellation verified with exception: {exception.GetType().Name}");
+
+                    // Verify no partial trace files are left behind
+                    await WaitForFileCleanup(egressDirectory, fileCountBefore, "trace files after disposal");
+
+                    await runner.SendCommandAsync(TestAppScenarios.AsyncWait.Commands.Continue);
+                });
+            });
+        }
+
+        #endregion
+
+        #region Exception Semantics Tests
+
+        /// <summary>
+        /// Tests that cancellation via OperationTimeout throws OperationCanceledException directly,
+        /// NOT wrapped in CollectionRuleActionException. This verifies no double-wrapping occurs.
+        /// </summary>
+        [Theory]
+        [MemberData(nameof(ActionTestsHelper.GetTfms), MemberType = typeof(ActionTestsHelper))]
+        public Task CollectLogsAction_Timeout_ThrowsOperationCanceledExceptionNotWrapped(TargetFrameworkMoniker tfm)
+        {
+            return RetryUtilities.RetryAsync(
+                func: () => CollectLogsAction_Timeout_ThrowsOperationCanceledExceptionNotWrappedCore(tfm),
+                shouldRetry: (Exception ex) => ex is TaskCanceledException,
+                outputHelper: _outputHelper);
+        }
+
+        private async Task CollectLogsAction_Timeout_ThrowsOperationCanceledExceptionNotWrappedCore(TargetFrameworkMoniker tfm)
+        {
+            using TemporaryDirectory tempDirectory = new(_outputHelper);
+            string egressDirectory = tempDirectory.FullName;
+
+            await TestHostHelper.CreateCollectionRulesHost(_outputHelper, rootOptions =>
+            {
+                rootOptions.AddFileSystemEgress(ActionTestsConstants.ExpectedEgressProvider, egressDirectory);
+
+                rootOptions.CreateCollectionRule(DefaultRuleName)
+                    .AddCollectLogsAction(ActionTestsConstants.ExpectedEgressProvider, options =>
+                    {
+                        options.Duration = TimeSpan.FromMinutes(5);
+                        options.OperationTimeout = TimeSpan.FromSeconds(1);
+                    })
+                    .SetStartupTrigger();
+            }, async host =>
+            {
+                CollectLogsOptions options = ActionTestsHelper.GetActionOptions<CollectLogsOptions>(host, DefaultRuleName);
+
+                ICollectionRuleActionFactoryProxy factory;
+                Assert.True(host.Services.GetService<ICollectionRuleActionOperations>().TryCreateFactory(KnownCollectionRuleActions.CollectLogs, out factory));
+
+                EndpointInfoSourceCallback callback = new(_outputHelper);
+                await using ServerSourceHolder sourceHolder = await _endpointUtilities.StartServerAsync(callback);
+
+                await using AppRunner runner = _endpointUtilities.CreateAppRunner(Assembly.GetExecutingAssembly(), sourceHolder.TransportName, tfm);
+
+                Task<IProcessInfo> processInfoTask = callback.WaitAddedProcessInfoAsync(runner, CommonTestTimeouts.StartProcess);
+
+                await runner.ExecuteAsync(async () =>
+                {
+                    IProcessInfo processInfo = await processInfoTask;
+
+                    ICollectionRuleAction action = factory.Create(processInfo, options);
+
+                    try
+                    {
+                        // The operation should throw OperationCanceledException directly
+                        // (or TaskCanceledException which derives from it),
+                        // NOT CollectionRuleActionException wrapping an OCE
+                        Exception caughtException = null;
+                        try
+                        {
+                            await ActionTestsHelper.ExecuteAndDisposeAsync(action, TestTimeout);
+                        }
+                        catch (Exception ex)
+                        {
+                            caughtException = ex;
+                        }
+
+                        Assert.NotNull(caughtException);
+
+                        // Verify it's OperationCanceledException or TaskCanceledException
+                        // but NOT CollectionRuleActionException
+                        Assert.True(
+                            caughtException is OperationCanceledException,
+                            $"Expected OperationCanceledException (or derived), got {caughtException.GetType().FullName}. " +
+                            $"This indicates double-wrapping may have occurred.");
+
+                        _outputHelper.WriteLine($"Exception type verified: {caughtException.GetType().FullName} (no double-wrapping)");
+                    }
+                    finally
+                    {
+                        await DisposableHelper.DisposeAsync(action);
+                    }
 
                     await runner.SendCommandAsync(TestAppScenarios.AsyncWait.Commands.Continue);
                 });

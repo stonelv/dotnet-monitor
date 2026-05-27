@@ -83,20 +83,20 @@ namespace Microsoft.Diagnostics.Tools.Monitor.Egress.FileSystem
                 finally
                 {
                     // Attempt to delete the intermediate file if it exists.
-                    TryDeleteFile(intermediateFilePath);
+                    await TryDeleteFileAsync(intermediateFilePath).ConfigureAwait(false);
                 }
             }
             else
             {
                 try
                 {
-                    await WriteFileAsync(action, targetPath, token);
+                    await WriteFileAsync(action, targetPath, token).ConfigureAwait(false);
                 }
                 catch
                 {
                     // Clean up the target file if the operation fails (e.g., due to cancellation or timeout).
                     // This ensures no partial artifacts are left behind.
-                    TryDeleteFile(targetPath);
+                    await TryDeleteFileAsync(targetPath).ConfigureAwait(false);
                     throw;
                 }
             }
@@ -178,10 +178,10 @@ namespace Microsoft.Diagnostics.Tools.Monitor.Egress.FileSystem
         }
 
         /// <summary>
-        /// Attempts to delete a file with retry logic to handle file locking races.
+        /// Attempts to delete a file with async retry logic to handle file locking races.
         /// On Windows, files may remain briefly locked after the stream is disposed.
         /// </summary>
-        private void TryDeleteFile(string? filePath)
+        private async Task TryDeleteFileAsync(string? filePath)
         {
             if (string.IsNullOrEmpty(filePath) || !File.Exists(filePath))
             {
@@ -203,7 +203,7 @@ namespace Microsoft.Diagnostics.Tools.Monitor.Egress.FileSystem
                 {
                     // Log and retry on transient failures (e.g., file locked)
                     _logger?.IntermediateFileDeletionFailed(filePath, ex);
-                    Thread.Sleep(delayMs);
+                    await Task.Delay(delayMs).ConfigureAwait(false);
                     delayMs *= 2; // Exponential backoff: 50ms, 100ms
                 }
                 catch (Exception ex)
