@@ -46,12 +46,11 @@ namespace Microsoft.Diagnostics.Tools.Monitor
             {
                 await dumpStream.CopyToAsync(outputStream, token);
             }
-            catch
+            finally
             {
-                // Ensure the AutoDeleteFileStream is disposed (deleting the temp file)
-                // even when CopyToAsync is cancelled.
+                // Ensure the AutoDeleteFileStream is disposed on ALL paths (success, cancellation, failure)
+                // so that the DeleteOnClose file handle is released and the temp file is deleted by the OS.
                 await dumpStream.DisposeAsync();
-                throw;
             }
         }
 

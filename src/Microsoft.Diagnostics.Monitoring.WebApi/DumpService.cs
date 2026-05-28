@@ -66,12 +66,16 @@ namespace Microsoft.Diagnostics.Monitoring.WebApi
             {
                 if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
                 {
-                    // Get the process
+                    // Windows semantics: Dumper.CollectDumpAsync is a synchronous P/Invoke that
+                    // does NOT accept a CancellationToken and cannot be interrupted mid-generation.
+                    // Cancellation semantics are "request fast cancel + background completion + file cleanup":
+                    //   1. The call is offloaded to the thread pool so cancellation unblocks the caller.
+                    //   2. If cancelled while the native dump is still running, the caller receives
+                    //      OperationCanceledException immediately (the operation is marked Cancelled).
+                    //   3. The native dump continues to completion in the background — it cannot be killed.
+                    //   4. A continuation deletes the temp file once the native dump finishes writing,
+                    //      so no orphaned file remains on disk.
                     Process process = Process.GetProcessById(endpointInfo.ProcessId);
-                    // Dumper.CollectDumpAsync on Windows does not accept a CancellationToken.
-                    // Run it on the thread pool so cancellation can unblock the caller.
-                    // If cancelled, the native dump continues to completion but we clean up
-                    // the temp file in the catch block below.
                     using CancellationTokenSource linkedCts = CancellationTokenSource.CreateLinkedTokenSource(token);
                     Task dumpTask = Task.Run(() => Dumper.CollectDumpAsync(process, dumpFilePath, dumpType), linkedCts.Token);
                     try
@@ -80,9 +84,9 @@ namespace Microsoft.Diagnostics.Monitoring.WebApi
                     }
                     catch (OperationCanceledException) when (!dumpTask.IsCompleted)
                     {
-                        // Dump is still running on the thread pool after cancellation.
-                        // Fire-and-forget cleanup: when the native dump eventually completes,
-                        // delete the temp file since the caller is no longer interested.
+                        // Native dump is still running in the background after cancellation.
+                        // Schedule cleanup: when the native dump eventually completes, delete
+                        // the temp file since the caller is no longer interested.
                         _ = dumpTask.ContinueWith(static (_, state) =>
                         {
                             string path = (string)state!;

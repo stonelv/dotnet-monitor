@@ -136,15 +136,15 @@ namespace Microsoft.Diagnostics.Monitoring.Tool.FunctionalTests
                     OperationStatusResponse operationResult = await apiClient.WaitForOperationToStart(operationUri);
                     Assert.Equal(OperationState.Running, operationResult.OperationStatus.Status);
 
+                    // Simulate client disconnect — RequestAborted fires, which
+                    // cancels the linked CTS in HttpResponseEgressOperation, resulting in Cancelled.
                     responseBox.Stream.Dispose();
 
-                    await Task.Delay(TimeSpan.FromSeconds(3));
+                    OperationStatusResponse pollResult = await apiClient.PollOperationToCompletion(
+                        operationUri,
+                        TimeSpan.FromSeconds(10));
 
-                    OperationStatusResponse statusResult = await apiClient.GetOperationStatus(operationUri);
-                    Assert.True(
-                        statusResult.OperationStatus.Status == OperationState.Cancelled ||
-                        statusResult.OperationStatus.Status == OperationState.Failed,
-                        $"Expected Cancelled or Failed, got {statusResult.OperationStatus.Status}");
+                    Assert.Equal(OperationState.Cancelled, pollResult.OperationStatus.Status);
 
                     await appRunner.SendCommandAsync(TestAppScenarios.AsyncWait.Commands.Continue);
                 },
@@ -263,15 +263,15 @@ namespace Microsoft.Diagnostics.Monitoring.Tool.FunctionalTests
                     OperationStatusResponse operationResult = await apiClient.WaitForOperationToStart(operationUri);
                     Assert.Equal(OperationState.Running, operationResult.OperationStatus.Status);
 
+                    // Simulate client disconnect — RequestAborted fires, which
+                    // cancels the linked CTS in HttpResponseEgressOperation, resulting in Cancelled.
                     responseBox.Stream.Dispose();
 
-                    await Task.Delay(TimeSpan.FromSeconds(3));
+                    OperationStatusResponse pollResult = await apiClient.PollOperationToCompletion(
+                        operationUri,
+                        TimeSpan.FromSeconds(10));
 
-                    OperationStatusResponse statusResult = await apiClient.GetOperationStatus(operationUri);
-                    Assert.True(
-                        statusResult.OperationStatus.Status == OperationState.Cancelled ||
-                        statusResult.OperationStatus.Status == OperationState.Failed,
-                        $"Expected Cancelled or Failed, got {statusResult.OperationStatus.Status}");
+                    Assert.Equal(OperationState.Cancelled, pollResult.OperationStatus.Status);
 
                     await appRunner.SendCommandAsync(TestAppScenarios.AsyncWait.Commands.Continue);
                 },
@@ -284,10 +284,10 @@ namespace Microsoft.Diagnostics.Monitoring.Tool.FunctionalTests
                 });
         }
 
-        // === DUMP: Timeout + Temp File Cleanup ===
+        // === DUMP: Cancel + Temp File Cleanup ===
 
         [Fact]
-        public async Task OperationTimeout_CancelsEgressDump()
+        public async Task CancelApi_CancelsEgressDump()
         {
             using TemporaryDirectory dumpTempDir = new(_outputHelper);
 
@@ -300,21 +300,31 @@ namespace Microsoft.Diagnostics.Monitoring.Tool.FunctionalTests
                 {
                     int processId = await appRunner.ProcessIdTask;
 
-                    // Egress a dump with a very short timeout
-                    OperationResponse response = await apiClient.EgressDumpAsync(processId, DumpType.Mini, FileProviderName);
+                    // Start a dump egress operation (Full dump is slowest, giving us
+                    // the best chance to cancel before it completes).
+                    OperationResponse response = await apiClient.EgressDumpAsync(processId, DumpType.Full, FileProviderName);
                     Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
 
-                    // Wait for the operation to reach a terminal state
+                    // Wait for the operation to start running
+                    OperationStatusResponse startResult = await apiClient.WaitForOperationToStart(response.OperationUri);
+                    Assert.Equal(OperationState.Running, startResult.OperationStatus.Status);
+
+                    // Cancel via the operations API — this deterministically sets state
+                    // to Cancelled and signals the CancellationToken, unlike relying on
+                    // wall-clock timeout which races with dump completion.
+                    HttpStatusCode cancelResult = await apiClient.CancelEgressOperation(response.OperationUri);
+                    Assert.Equal(HttpStatusCode.OK, cancelResult);
+
+                    // Verify the operation is Cancelled (strictly — CancelOperation
+                    // atomically sets Cancelled state, so there is no race).
                     OperationStatusResponse pollResult = await apiClient.PollOperationToCompletion(
                         response.OperationUri,
-                        TimeSpan.FromSeconds(30));
+                        TimeSpan.FromSeconds(15));
 
-                    // Dump may complete quickly, so accept Succeeded as well;
-                    // if timeout fires first, it should be Cancelled
-                    Assert.True(
-                        pollResult.OperationStatus.Status == OperationState.Cancelled ||
-                        pollResult.OperationStatus.Status == OperationState.Succeeded,
-                        $"Expected Cancelled or Succeeded, got {pollResult.OperationStatus.Status}");
+                    Assert.Equal(OperationState.Cancelled, pollResult.OperationStatus.Status);
+
+                    // Verify no orphaned dump temp files remain
+                    AssertNoOrphanedDumpTempFiles(dumpTempDir.FullName);
 
                     await appRunner.SendCommandAsync(TestAppScenarios.AsyncWait.Commands.Continue);
                 },
@@ -324,7 +334,7 @@ namespace Microsoft.Diagnostics.Monitoring.Tool.FunctionalTests
                         new RootOptions()
                             .AddFileSystemEgress(FileProviderName, _tempDirectory.FullName)
                             .SetDumpTempFolder(dumpTempDir.FullName)
-                            .SetCollectionOperationTimeout(3));
+                            .SetCollectionOperationTimeout(-1)); // No timeout; cancel via API
                 });
         }
 
@@ -404,6 +414,108 @@ namespace Microsoft.Diagnostics.Monitoring.Tool.FunctionalTests
                         new RootOptions()
                             .AddFileSystemEgress(FileProviderName, _tempDirectory.FullName)
                             .SetDumpTempFolder(dumpTempDir.FullName));
+                });
+        }
+
+        [Fact]
+        public async Task DumpCancel_WindowsBackgroundCleanup()
+        {
+            // On Windows, Dumper.CollectDumpAsync is a synchronous P/Invoke that cannot be
+            // interrupted mid-generation. Cancellation semantics are:
+            //   1. The caller is unblocked immediately (OperationCanceledException)
+            //   2. The native dump continues in the background
+            //   3. A continuation deletes the temp file once the dump finishes writing
+            // This test verifies that after cancelling a dump egress operation, no orphaned
+            // temp files matching the {Guid}_{Pid} pattern remain in DumpTempFolder.
+            using TemporaryDirectory dumpTempDir = new(_outputHelper);
+
+            await ScenarioRunner.SingleTarget(
+                _outputHelper,
+                _httpClientFactory,
+                DiagnosticPortConnectionMode.Connect,
+                TestAppScenarios.AsyncWait.Name,
+                appValidate: async (appRunner, apiClient) =>
+                {
+                    int processId = await appRunner.ProcessIdTask;
+
+                    // Start a Full dump egress — Full is the slowest type, giving the best
+                    // chance that cancellation fires while the native dump is still generating.
+                    OperationResponse response = await apiClient.EgressDumpAsync(processId, DumpType.Full, FileProviderName);
+                    Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+
+                    OperationStatusResponse startResult = await apiClient.WaitForOperationToStart(response.OperationUri);
+                    Assert.Equal(OperationState.Running, startResult.OperationStatus.Status);
+
+                    // Cancel via API — on Windows, the native dump continues in the background
+                    // but the caller is unblocked. The continuation will clean up the temp file.
+                    HttpStatusCode cancelResult = await apiClient.CancelEgressOperation(response.OperationUri);
+                    Assert.Equal(HttpStatusCode.OK, cancelResult);
+
+                    OperationStatusResponse pollResult = await apiClient.PollOperationToCompletion(
+                        response.OperationUri,
+                        TimeSpan.FromSeconds(15));
+
+                    Assert.Equal(OperationState.Cancelled, pollResult.OperationStatus.Status);
+
+                    // Give the background native dump a moment to finish and the continuation
+                    // a moment to delete the temp file.
+                    await Task.Delay(TimeSpan.FromSeconds(3));
+
+                    // The key verification: no orphaned {Guid}_{Pid} temp files remain
+                    AssertNoOrphanedDumpTempFiles(dumpTempDir.FullName);
+
+                    await appRunner.SendCommandAsync(TestAppScenarios.AsyncWait.Commands.Continue);
+                },
+                configureTool: (toolRunner) =>
+                {
+                    toolRunner.WriteKeyPerValueConfiguration(
+                        new RootOptions()
+                            .AddFileSystemEgress(FileProviderName, _tempDirectory.FullName)
+                            .SetDumpTempFolder(dumpTempDir.FullName)
+                            .SetCollectionOperationTimeout(-1)); // No timeout; cancel via API
+                });
+        }
+
+        [Fact]
+        public async Task DumpSuccess_NoOrphanedTempFiles()
+        {
+            // Verify that when a dump egress operation SUCCEEDS, the AutoDeleteFileStream
+            // is properly disposed (via DumpOperation's finally block), which releases the
+            // DeleteOnClose file handle and the OS deletes the temp file.
+            using TemporaryDirectory dumpTempDir = new(_outputHelper);
+
+            await ScenarioRunner.SingleTarget(
+                _outputHelper,
+                _httpClientFactory,
+                DiagnosticPortConnectionMode.Connect,
+                TestAppScenarios.AsyncWait.Name,
+                appValidate: async (appRunner, apiClient) =>
+                {
+                    int processId = await appRunner.ProcessIdTask;
+
+                    // Start a Mini dump egress — this should complete quickly and succeed
+                    OperationResponse response = await apiClient.EgressDumpAsync(processId, DumpType.Mini, FileProviderName);
+                    Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+
+                    OperationStatusResponse pollResult = await apiClient.PollOperationToCompletion(
+                        response.OperationUri,
+                        TimeSpan.FromSeconds(30));
+
+                    Assert.Equal(OperationState.Succeeded, pollResult.OperationStatus.Status);
+
+                    // After a successful dump, the AutoDeleteFileStream must have been
+                    // disposed, releasing the DeleteOnClose handle — no orphaned temp files.
+                    AssertNoOrphanedDumpTempFiles(dumpTempDir.FullName);
+
+                    await appRunner.SendCommandAsync(TestAppScenarios.AsyncWait.Commands.Continue);
+                },
+                configureTool: (toolRunner) =>
+                {
+                    toolRunner.WriteKeyPerValueConfiguration(
+                        new RootOptions()
+                            .AddFileSystemEgress(FileProviderName, _tempDirectory.FullName)
+                            .SetDumpTempFolder(dumpTempDir.FullName)
+                            .SetCollectionOperationTimeout(-1));
                 });
         }
 
