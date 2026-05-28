@@ -41,9 +41,17 @@ namespace Microsoft.Diagnostics.Tools.Monitor
         {
             _startCompletionSource.TrySetResult();
 
-            using Stream dumpStream = await _dumpService.DumpAsync(_endpointInfo, _dumpType, token);
-
-            await dumpStream.CopyToAsync(outputStream, token);
+            Stream dumpStream = await _dumpService.DumpAsync(_endpointInfo, _dumpType, token);
+            try
+            {
+                await dumpStream.CopyToAsync(outputStream, token);
+            }
+            finally
+            {
+                // Ensure the AutoDeleteFileStream is disposed on ALL paths (success, cancellation, failure)
+                // so that the DeleteOnClose file handle is released and the temp file is deleted by the OS.
+                await dumpStream.DisposeAsync();
+            }
         }
 
         public Task StopAsync(CancellationToken token)

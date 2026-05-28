@@ -335,4 +335,10 @@
   <data name="FeatureName_ServerEndpointPruningAlgorithmV2" xml:space="preserve">
     <value>Server Endpoint Pruning Algorithm V2</value>
   </data>
+  <data name="LogFormatString_DeletedOrphanedDumpTempFiles" xml:space="preserve">
+    <value>Deleted {0} orphaned dump temp files from '{1}'.</value>
+  </data>
+  <data name="LogFormatString_FailedToDeleteOrphanedTempFile" xml:space="preserve">
+    <value>Failed to delete orphaned temp file '{0}'.</value>
+  </data>
 </root>

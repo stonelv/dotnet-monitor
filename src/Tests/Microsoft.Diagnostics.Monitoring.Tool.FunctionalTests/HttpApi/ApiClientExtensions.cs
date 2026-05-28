@@ -447,6 +447,18 @@ namespace Microsoft.Diagnostics.Monitoring.Tool.FunctionalTests.HttpApi
             return await client.EgressTraceAsync(processId, durationSeconds, egressProvider, tags, timeoutSource.Token).ConfigureAwait(false);
         }
 
+        public static async Task<OperationResponse> EgressDumpAsync(this ApiClient client, int processId, DumpType dumpType, string egressProvider)
+        {
+            using CancellationTokenSource timeoutSource = new(TestTimeouts.HttpApi);
+            return await client.EgressDumpAsync(processId, dumpType, egressProvider, timeoutSource.Token).ConfigureAwait(false);
+        }
+
+        public static async Task<OperationResponse> EgressLogsAsync(this ApiClient client, int processId, int durationSeconds, string egressProvider)
+        {
+            using CancellationTokenSource timeoutSource = new(TestTimeouts.HttpApi);
+            return await client.EgressLogsAsync(processId, durationSeconds, egressProvider, timeoutSource.Token).ConfigureAwait(false);
+        }
+
         public static async Task<ResponseStreamHolder> HttpEgressTraceAsync(this ApiClient client, int processId, int durationSeconds)
         {
             using CancellationTokenSource timeoutSource = new(TestTimeouts.HttpApi);

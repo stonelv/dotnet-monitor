@@ -554,5 +554,23 @@ namespace Microsoft.Diagnostics.Monitoring.WebApi {
                 return ResourceManager.GetString("Message_GeneratedInProcessArtifact", resourceCulture);
             }
         }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Deleted {0} orphaned dump temp files from '{1}'.
+        /// </summary>
+        internal static string LogFormatString_DeletedOrphanedDumpTempFiles {
+            get {
+                return ResourceManager.GetString("LogFormatString_DeletedOrphanedDumpTempFiles", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Failed to delete orphaned temp file '{0}'.
+        /// </summary>
+        internal static string LogFormatString_FailedToDeleteOrphanedTempFile {
+            get {
+                return ResourceManager.GetString("LogFormatString_FailedToDeleteOrphanedTempFile", resourceCulture);
+            }
+        }
     }
 }

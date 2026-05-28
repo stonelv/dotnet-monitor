@@ -66,15 +66,58 @@ namespace Microsoft.Diagnostics.Monitoring.WebApi
             {
                 if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
                 {
-                    // Get the process
+                    // Windows semantics: Dumper.CollectDumpAsync is a synchronous P/Invoke that
+                    // does NOT accept a CancellationToken and cannot be interrupted mid-generation.
+                    // Cancellation semantics are "request fast cancel + background completion + file cleanup":
+                    //   1. The call is offloaded to the thread pool so cancellation unblocks the caller.
+                    //   2. If cancelled while the native dump is still running, the caller receives
+                    //      OperationCanceledException immediately (the operation is marked Cancelled).
+                    //   3. The native dump continues to completion in the background — it cannot be killed.
+                    //   4. A continuation deletes the temp file once the native dump finishes writing,
+                    //      so no orphaned file remains on disk.
                     Process process = Process.GetProcessById(endpointInfo.ProcessId);
-                    await Dumper.CollectDumpAsync(process, dumpFilePath, dumpType);
+                    using CancellationTokenSource linkedCts = CancellationTokenSource.CreateLinkedTokenSource(token);
+                    Task dumpTask = Task.Run(() => Dumper.CollectDumpAsync(process, dumpFilePath, dumpType), linkedCts.Token);
+                    try
+                    {
+                        await dumpTask.WaitAsync(token);
+                    }
+                    catch (OperationCanceledException) when (!dumpTask.IsCompleted)
+                    {
+                        // Native dump is still running in the background after cancellation.
+                        // Schedule cleanup: when the native dump eventually completes, delete
+                        // the temp file since the caller is no longer interested.
+                        _ = dumpTask.ContinueWith(static (_, state) =>
+                        {
+                            string path = (string)state!;
+                            try { if (File.Exists(path)) File.Delete(path); }
+                            catch { }
+                        }, dumpFilePath, CancellationToken.None, TaskContinuationOptions.OnlyOnRanToCompletion, TaskScheduler.Default);
+                        throw;
+                    }
                 }
                 else
                 {
                     var client = new DiagnosticsClient(endpointInfo.Endpoint);
                     await client.WriteDumpAsync(dumpType, dumpFilePath, logDumpGeneration: false, token);
                 }
+            }
+            catch
+            {
+                // On any failure (including cancellation), attempt to delete the temp dump file
+                // since it won't have an AutoDeleteFileStream to clean it up.
+                try
+                {
+                    if (File.Exists(dumpFilePath))
+                    {
+                        File.Delete(dumpFilePath);
+                    }
+                }
+                catch
+                {
+                    // Best effort cleanup - the startup cleanup service will handle orphans
+                }
+                throw;
             }
             finally
             {

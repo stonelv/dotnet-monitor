@@ -783,4 +783,8 @@
   <data name="DisplayAttributeDescription_ExceptionsOptions_CollectOnStartup" xml:space="preserve">
     <value>[Experimental] Determines if exception collection should begin immediately</value>
   </data>
+  <data name="DisplayAttributeDescription_StorageOptions_CollectionOperationTimeoutSeconds" xml:space="preserve">
+    <value>The wall-clock timeout in seconds for collection operations (dump, trace, logs, etc.). Use -1 for no timeout. Default is 300 seconds (5 minutes).</value>
+    <comment>The description provided for the CollectionOperationTimeoutSeconds parameter on StorageOptions.</comment>
+  </data>
 </root>
